@@ -339,6 +339,8 @@ UINT8 K_GetPadSetForPlayer(UINT8 localplayer)
 
 	switch (I_GetGamepadType(G_GetDeviceForPlayer(localplayer)))
 	{
+		case GAMEPADTYPE_XBOX:
+			return PADSET_XBOX;
 		case GAMEPADTYPE_PLAYSTATION:
 			return PADSET_PLAYSTATION;
 		case GAMEPADTYPE_SWITCHPRO:
@@ -1101,7 +1103,7 @@ void K_LoadKartHUDGraphics(void)
 
 	// WORLDWIDE: the pad sets, with the generic buttons' codes, in GenericButton's order.
 	{
-		static const char *const setprefix[NUMPADSETS] = {NULL, "TPS", "TNS", "TGC", "TDC"};
+		static const char *const setprefix[NUMPADSETS] = {NULL, "TPS", "TNS", "TGC", "TDC", "TXB"};
 		static const char *const setcode[NUMPADSETBUTTONS] = {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "S", "I", "L3", "R3", "DP"};
 
 		for (i = 1; i < NUMPADSETS; i++)

@@ -143,6 +143,7 @@ typedef enum
 	PADSET_SWITCHPRO,
 	PADSET_GAMECUBE,
 	PADSET_DREAMCAST,
+	PADSET_XBOX,
 	NUMPADSETS
 } padset_t;
 #define NUMPADSETBUTTONS 13 // as srb2::Draw::GenericButton, a to dpad

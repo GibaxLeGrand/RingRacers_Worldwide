@@ -1347,6 +1347,41 @@ void I_GetGamepadName(INT32 device_id, char *out, int out_len)
 	out[out_len - 1] = 0;
 }
 
+gamepadtype_t I_GetGamepadType(INT32 device_id)
+{
+	SDL_GameController *controller;
+	const char *name;
+
+	if (device_id <= 0) // keyboard, or no device
+		return GAMEPADTYPE_UNKNOWN;
+
+	controller = SDL_GameControllerFromInstanceID(device_id - 1);
+	if (controller == NULL)
+		return GAMEPADTYPE_UNKNOWN;
+
+	switch (SDL_GameControllerGetType(controller))
+	{
+		case SDL_CONTROLLER_TYPE_XBOX360:
+		case SDL_CONTROLLER_TYPE_XBOXONE:
+			return GAMEPADTYPE_XBOX;
+		case SDL_CONTROLLER_TYPE_PS3:
+		case SDL_CONTROLLER_TYPE_PS4:
+		case SDL_CONTROLLER_TYPE_PS5:
+			return GAMEPADTYPE_PLAYSTATION;
+		case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+			return GAMEPADTYPE_SWITCHPRO;
+		default:
+			break;
+	}
+
+	// SDL has no GameCube type: an adapter says so in its name (to check with a real one).
+	name = SDL_GameControllerName(controller);
+	if (name != NULL && (strstr(name, "GameCube") != NULL || strstr(name, "Gamecube") != NULL))
+		return GAMEPADTYPE_GAMECUBE;
+
+	return GAMEPADTYPE_UNKNOWN;
+}
+
 void I_GamepadRumble(INT32 device_id, UINT16 low_strength, UINT16 high_strength)
 {
 #if !(SDL_VERSION_ATLEAST(2,0,9))

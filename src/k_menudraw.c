@@ -5783,6 +5783,9 @@ void M_DrawProfileControls(void)
 				case 10:
 					help = va("6Bt. (G): Saturn (orig M30) -  C/Z = RB/LB");
 					break;
+				case DESCRIPTIVEINPUT_AUTOPAD: // WORLDWIDE
+					help = va("Auto (Pad): Modern, drawn like your own controller.");
+					break;
 			}
 
 			V_DrawThinString(12, ypos, V_YELLOWMAP, help);

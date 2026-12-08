@@ -212,6 +212,9 @@ Draw::TextElement& Draw::TextElement::parse(std::string_view raw)
 						case 2:
 							padconfig = flippedpad;
 							break;
+						case DESCRIPTIVEINPUT_AUTOPAD: // WORLDWIDE: read like Modern, drawn with the pad's own set
+							padconfig = standardpad;
+							break;
 						case 3:
 						{
 							// Most players will map gc_L to their physical L button,
@@ -441,6 +444,24 @@ void Chain::button_(Button type, int ver, std::optional<bool> press) const
 
 patch_t** get_button_patch(Draw::GenericButton type, int ver)
 {
+	// WORLDWIDE: under "Auto (Pad)", the view's pad draws its own button, if its set has it.
+	{
+		const UINT8 view = R_GetViewNumber();
+
+		if (view < MAXSPLITSCREENPLAYERS && cv_descriptiveinput[view].value == DESCRIPTIVEINPUT_AUTOPAD)
+		{
+			const UINT8 set = K_GetPadSetForPlayer(view);
+
+			if (set != PADSET_GENERIC)
+			{
+				patch_t **own = padset_button[set][static_cast<int>(type)][ver];
+
+				if (own[0] != nullptr && own[1] != nullptr)
+					return own;
+			}
+		}
+	}
+
 	switch (type)
 	{
 #define X(x) \

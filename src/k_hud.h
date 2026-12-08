@@ -132,6 +132,24 @@ extern patch_t *gen_button_ls[2][2];
 extern patch_t *gen_button_rs[2][2];
 extern patch_t *gen_button_dpad[2][2];
 
+// WORLDWIDE: descriptiveinput "Auto (Pad)" draws each pad's own buttons. A set has
+// the generic buttons' codes under its own prefix (TPS_A, TPSSA...); a set or a
+// button that is not loaded stays NULL, and the generic one is drawn.
+#define DESCRIPTIVEINPUT_AUTOPAD 11
+typedef enum
+{
+	PADSET_GENERIC = 0,
+	PADSET_PLAYSTATION,
+	PADSET_SWITCHPRO,
+	PADSET_GAMECUBE,
+	PADSET_DREAMCAST,
+	NUMPADSETS
+} padset_t;
+#define NUMPADSETBUTTONS 13 // as srb2::Draw::GenericButton, a to dpad
+extern patch_t *padset_button[NUMPADSETS][NUMPADSETBUTTONS][2][2];
+UINT8 K_GetPadSetForPlayer(UINT8 localplayer);
+
+
 extern patch_t *gen_button_keyleft[2];
 extern patch_t *gen_button_keyright[2];
 extern patch_t *gen_button_keycenter[2];

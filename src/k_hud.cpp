@@ -19,6 +19,8 @@
 #include "core/vector.hpp"
 #include "k_hud.h"
 #include "k_kart.h"
+#include "g_input.h" // WORLDWIDE: G_GetDeviceForPlayer
+#include "i_joy.h" // WORLDWIDE: I_GetGamepadType
 #include "k_battle.h"
 #include "k_grandprix.h"
 #include "k_specialstage.h"
@@ -291,6 +293,7 @@ patch_t *gen_button_back[2][2];
 patch_t *gen_button_ls[2][2];
 patch_t *gen_button_rs[2][2];
 patch_t *gen_button_dpad[2][2];
+patch_t *padset_button[NUMPADSETS][NUMPADSETBUTTONS][2][2]; // WORLDWIDE
 
 patch_t *gen_button_keyleft[2];
 patch_t *gen_button_keyright[2];
@@ -310,6 +313,42 @@ static void K_LoadGenericButtonGraphics(patch_t *kp[2][2], const char* code)
 	HU_UpdatePatch(&kp[0][1], "TLG_%sB", code);
 	HU_UpdatePatch(&kp[1][0], "TLGS%s", code);
 	HU_UpdatePatch(&kp[1][1], "TLGS%sB", code);
+}
+
+// WORLDWIDE: a pad set's button, if its file has it; otherwise left NULL.
+static void K_LoadPadSetButtonGraphics(patch_t *kp[2][2], const char *prefix, const char *code)
+{
+	HU_UpdateOrBlankPatch(&kp[0][0], false, "%s_%s", prefix, code);
+	HU_UpdateOrBlankPatch(&kp[0][1], false, "%s_%sB", prefix, code);
+	HU_UpdateOrBlankPatch(&kp[1][0], false, "%sS%s", prefix, code);
+	HU_UpdateOrBlankPatch(&kp[1][1], false, "%sS%sB", prefix, code);
+}
+
+// WORLDWIDE: which set draws this local player's buttons under "Auto (Pad)".
+UINT8 K_GetPadSetForPlayer(UINT8 localplayer)
+{
+#if defined (_PS3)
+	(void)localplayer;
+	return PADSET_PLAYSTATION; // the DualShock 4's, until a PS3 set
+#elif defined (_arch_dreamcast)
+	(void)localplayer;
+	return PADSET_DREAMCAST;
+#else
+	if (localplayer >= MAXSPLITSCREENPLAYERS)
+		return PADSET_GENERIC;
+
+	switch (I_GetGamepadType(G_GetDeviceForPlayer(localplayer)))
+	{
+		case GAMEPADTYPE_PLAYSTATION:
+			return PADSET_PLAYSTATION;
+		case GAMEPADTYPE_SWITCHPRO:
+			return PADSET_SWITCHPRO;
+		case GAMEPADTYPE_GAMECUBE:
+			return PADSET_GAMECUBE;
+		default:
+			return PADSET_GENERIC;
+	}
+#endif
 }
 
 void K_LoadKartHUDGraphics(void)
@@ -1059,6 +1098,20 @@ void K_LoadKartHUDGraphics(void)
 	K_LoadGenericButtonGraphics(gen_button_rs, "R3");
 	K_LoadGenericButtonGraphics(gen_button_start, "S");
 	K_LoadGenericButtonGraphics(gen_button_back, "I");
+
+	// WORLDWIDE: the pad sets, with the generic buttons' codes, in GenericButton's order.
+	{
+		static const char *const setprefix[NUMPADSETS] = {NULL, "TPS", "TNS", "TGC", "TDC"};
+		static const char *const setcode[NUMPADSETBUTTONS] = {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "S", "I", "L3", "R3", "DP"};
+
+		for (i = 1; i < NUMPADSETS; i++)
+		{
+			for (j = 0; j < NUMPADSETBUTTONS; j++)
+			{
+				K_LoadPadSetButtonGraphics(padset_button[i][j], setprefix[i], setcode[j]);
+			}
+		}
+	}
 
 	HU_UpdatePatch(&kp_voice_localopen, "VOXCLO");
 	for (i = 0; i < 16; i++)

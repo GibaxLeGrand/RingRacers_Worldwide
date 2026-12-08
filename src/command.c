@@ -114,6 +114,7 @@ CV_PossibleValue_t descriptiveinput_cons_t[] = {
 	{8, "6Bt. (E)"},
 	{9, "6Bt. (F)"},
 	{10, "6Bt. (G)"},
+	{11, "Auto (Pad)"}, // WORLDWIDE: DESCRIPTIVEINPUT_AUTOPAD, the pad's own buttons
 	{0, NULL}
 };
 

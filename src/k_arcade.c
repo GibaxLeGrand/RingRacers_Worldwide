@@ -1552,7 +1552,9 @@ static void K_ArcadeDrawLevel(void)
 static void K_ArcadeDrawCredits(void)
 {
 	const INT32 f = V_SNAPTOBOTTOM|V_SNAPTORIGHT;
-	const INT32 x = BASEVIDWIDTH - 8, y = BASEVIDHEIGHT - 14;
+	// Above the game's frame counter (showfps), which takes the bottom right
+	// corner: in the first test it hid FREE PLAY.
+	const INT32 x = BASEVIDWIDTH - 8, y = BASEVIDHEIGHT - 26;
 
 	if (arcade.freeplay)
 		V_DrawRightAlignedThinString(x, y, f, "FREE PLAY");

@@ -157,9 +157,6 @@ static struct
 	UINT8 numseats;
 	tic_t lobbyleft;
 
-	// A coin on the attract: the join screen opens once the title is back.
-	boolean coinlobby;
-
 	// The session's screens.
 	arcadestage_t stage;
 	tic_t stageleft;
@@ -675,7 +672,6 @@ static void K_ArcadeToTitle(void)
 	arcade.stage = STAGE_NONE;
 	arcade.numseats = 0;
 	arcade.pendingstart = arcade.pendingtest = false;
-	arcade.coinlobby = false;
 }
 
 static void K_ArcadeTurnOn(void)
@@ -794,6 +790,25 @@ static SINT8 K_ArcadeFindSeat(INT32 device, INT32 keynum)
 	return -1;
 }
 
+// The key a keyboard seat answers to: its Start. A player who came in with
+// any other button (coin mode) gets the first Start key of the keyboard, the
+// first player's on an encoder ("1").
+static INT32 K_ArcadeSeatKey(INT32 keynum)
+{
+	UINT8 i;
+
+	if (K_ArcadeHasKey(&arcade.start, keynum))
+		return keynum;
+
+	for (i = 0; i < arcade.start.num; i++)
+	{
+		if (arcade.start.key[i] > 0 && arcade.start.key[i] < KEY_JOY1)
+			return arcade.start.key[i];
+	}
+
+	return keynum;
+}
+
 static void K_ArcadeOpenLobbyEmpty(void)
 {
 	arcade.phase = ARCADE_LOBBY;
@@ -827,12 +842,13 @@ static void K_ArcadeLobbyPress(INT32 device, INT32 keynum)
 
 	K_ArcadePay();
 	arcade.seat[arcade.numseats] = device;
-	arcade.seatkey[arcade.numseats] = keynum;
+	arcade.seatkey[arcade.numseats] = K_ArcadeSeatKey(keynum);
 	arcade.numseats++;
 	S_StartSound(NULL, sfx_s3k63);
 }
 
-// A press of Start on the title: the join screen, its first seat taken.
+// A press of Start on the title (in coin mode, of any button with a credit):
+// the join screen, its first seat taken.
 static void K_ArcadeOpenLobby(INT32 device, INT32 keynum)
 {
 	if (!K_ArcadeCanPay())
@@ -885,7 +901,7 @@ static void K_ArcadeLobbyDone(void)
 {
 	UINT8 i;
 
-	// A coin opened it and nobody pressed Start: the credits stay.
+	// Nobody seated (cannot happen today): back to the title.
 	if (arcade.numseats == 0)
 	{
 		K_ArcadeToTitle();
@@ -1267,7 +1283,7 @@ static void K_ArcadeOpenService(void)
 // Input and ticks
 //
 
-boolean K_ArcadeCoinResponder(event_t *ev, boolean responders)
+boolean K_ArcadeCoinResponder(event_t *ev)
 {
 	if (!arcade.active || ev->type != ev_keydown || ev->data2) // not a held key's repeat
 		return false;
@@ -1280,19 +1296,16 @@ boolean K_ArcadeCoinResponder(event_t *ev, boolean responders)
 	if (chat_on || menutyping.active)
 		return false;
 
+	// A credit, and nothing else: a button pressed with a credit goes on.
 	K_ArcadeCoin();
-
-	// In coin mode, a coin on the attract opens the join screen (spec, 2);
-	// an attract demo gives way to the title first.
-	if (!arcade.freeplay && arcade.phase == ARCADE_TITLE)
-	{
-		arcade.coinlobby = true;
-
-		if (responders && demo.playback && demo.attract == DEMO_ATTRACT_TITLE)
-			G_CheckDemoStatus();
-	}
-
 	return true;
+}
+
+// A button: a key of the keyboard or a controller's, not the mouse's nor a
+// stick's.
+static boolean K_ArcadeIsButton(INT32 keynum)
+{
+	return (keynum > 0 && keynum < KEY_AXIS1);
 }
 
 boolean K_ArcadeResponder(event_t *ev)
@@ -1325,8 +1338,14 @@ boolean K_ArcadeResponder(event_t *ev)
 
 	if (ev->type == ev_keydown && !ev->data2)
 	{
-		const boolean start = K_ArcadeHasKey(&arcade.start, keynum);
 		const boolean test = K_ArcadeHasKey(&arcade.test, keynum);
+
+		// On the attract, in coin mode, any button goes on once there is a
+		// credit (Gibax, 2026-12-10); in free play, and to join on the join
+		// screen, Start.
+		const boolean start = K_ArcadeHasKey(&arcade.start, keynum)
+			|| (arcade.phase == ARCADE_TITLE && !arcade.freeplay && arcade.credits > 0
+				&& !test && K_ArcadeIsButton(keynum));
 
 		// The HUD and fullscreen toggles.
 		if (keynum == KEY_F3 || keynum == KEY_F11)
@@ -1393,13 +1412,6 @@ void K_ArcadeTitleTicker(void)
 		K_ArcadeOpenLobby(arcade.pendingdevice, arcade.pendingkey);
 	}
 
-	if (arcade.coinlobby)
-	{
-		arcade.coinlobby = false;
-		if (arcade.phase == ARCADE_TITLE)
-			K_ArcadeOpenLobbyEmpty();
-	}
-
 	if (arcade.phase == ARCADE_LOBBY)
 	{
 		if (arcade.lobbyleft > 0)
@@ -1461,7 +1473,8 @@ static void K_ArcadeDrawPressStart(void)
 	if (K_ArcadeBlinkOn())
 	{
 		V_DrawCenteredMenuString(BASEVIDWIDTH/2, BASEVIDHEIGHT - 40, V_SNAPTOBOTTOM,
-			K_ArcadeCanPay() ? "PRESS START" : "INSERT COIN");
+			arcade.freeplay ? "PRESS START"
+			: (arcade.credits > 0) ? "PRESS ANY BUTTON" : "INSERT COIN");
 	}
 }
 

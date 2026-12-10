@@ -330,7 +330,7 @@ void D_ProcessEvents(boolean callresponders)
 
 		// WORLDWIDE: the arcade's coin, counted even when the responders are
 		// skipped (a wipe): a coin is money (k_arcade.c).
-		if (K_ArcadeCoinResponder(ev, callresponders))
+		if (K_ArcadeCoinResponder(ev))
 			continue;
 
 		if (!callresponders)

@@ -328,6 +328,11 @@ void D_ProcessEvents(boolean callresponders)
 		// update keys current state
 		G_MapEventsToControls(ev);
 
+		// WORLDWIDE: the arcade's coin, counted even when the responders are
+		// skipped (a wipe): a coin is money (k_arcade.c).
+		if (K_ArcadeCoinResponder(ev, callresponders))
+			continue;
+
 		if (!callresponders)
 			continue; // eat
 
@@ -336,7 +341,7 @@ void D_ProcessEvents(boolean callresponders)
 		I_lock_mutex(&k_menu_mutex);
 #endif
 		{
-			// WORLDWIDE: the arcade mode's coin, start and test keys, and its
+			// WORLDWIDE: the arcade mode's start and test keys, and its
 			// title, before the menus (k_arcade.c).
 			eaten = (K_ArcadeResponder(ev) || M_Responder(ev));
 		}

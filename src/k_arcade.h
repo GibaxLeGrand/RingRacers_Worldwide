@@ -60,8 +60,14 @@ boolean K_ArcadeHoldsTitle(void);
     True when it was the code. */
 boolean K_ArcadeTryCode(const char *password);
 
-/** Before the menus and the game see an event: the coin key anywhere, and on
-    the arcade's title every key. True when the event was taken. */
+/** Every event, before the menus and the game -- even when their responders
+    are skipped (a wipe), since a coin is money: the coin key. In coin mode,
+    a coin on the attract opens the join screen (spec, 2). True when the
+    event was a coin. */
+boolean K_ArcadeCoinResponder(event_t *ev, boolean responders);
+
+/** Before the menus and the game see an event: on the arcade's title, every
+    key. True when the event was taken. */
 boolean K_ArcadeResponder(event_t *ev);
 
 /** Each tic of the title screen: the join screen's countdown, and a press

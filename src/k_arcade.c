@@ -46,6 +46,7 @@
 #define ARCADE_MAXCREDITS 99
 #define ARCADE_MAXLEVEL 83
 #define ARCADE_OWNEDLEN 4096
+#define ARCADE_XP_COIN 50 // a coin or credit (spec, 5.2)
 
 // The session's timers (spec, 2).
 #define ARCADE_LOBBYTIME (45*TICRATE)
@@ -152,8 +153,12 @@ static struct
 	// The join screen: each seat's device (the game's, KEYBOARD_MOUSE_DEVICE
 	// or a gamepad's), in the order they pressed Start.
 	INT32 seat[MAXSPLITSCREENPLAYERS];
+	INT32 seatkey[MAXSPLITSCREENPLAYERS]; // the key: two players on one keyboard
 	UINT8 numseats;
 	tic_t lobbyleft;
+
+	// A coin on the attract: the join screen opens once the title is back.
+	boolean coinlobby;
 
 	// The session's screens.
 	arcadestage_t stage;
@@ -169,6 +174,7 @@ static struct
 	boolean pendingstart;
 	boolean pendingtest;
 	INT32 pendingdevice;
+	INT32 pendingkey;
 } arcade;
 
 // The machine's levels: each State's last level and what a level in it costs
@@ -669,6 +675,7 @@ static void K_ArcadeToTitle(void)
 	arcade.stage = STAGE_NONE;
 	arcade.numseats = 0;
 	arcade.pendingstart = arcade.pendingtest = false;
+	arcade.coinlobby = false;
 }
 
 static void K_ArcadeTurnOn(void)
@@ -751,6 +758,7 @@ static void K_ArcadeCoin(void)
 			arcade.credits++;
 	}
 
+	arcade.xp += ARCADE_XP_COIN;
 	K_ArcadeSaveDat();
 }
 
@@ -769,38 +777,33 @@ static void K_ArcadePay(void)
 	K_ArcadeSaveDat();
 }
 
-static SINT8 K_ArcadeFindSeat(INT32 device)
+// A seat is a controller; on the keyboard, also the key, so that an arcade
+// encoder in keyboard mode (1 and 2 for the starts) never takes player 2's
+// Start for player 1's.
+static SINT8 K_ArcadeFindSeat(INT32 device, INT32 keynum)
 {
 	UINT8 i;
 
 	for (i = 0; i < arcade.numseats; i++)
 	{
-		if (arcade.seat[i] == device)
+		if (arcade.seat[i] == device
+			&& (device != KEYBOARD_MOUSE_DEVICE || arcade.seatkey[i] == keynum))
 			return (SINT8)i;
 	}
 
 	return -1;
 }
 
-static void K_ArcadeOpenLobby(INT32 device)
+static void K_ArcadeOpenLobbyEmpty(void)
 {
-	if (!K_ArcadeCanPay())
-	{
-		S_StartSound(NULL, sfx_s3kb2);
-		return;
-	}
-
-	K_ArcadePay();
 	arcade.phase = ARCADE_LOBBY;
-	arcade.seat[0] = device;
-	arcade.numseats = 1;
+	arcade.numseats = 0;
 	arcade.lobbyleft = ARCADE_LOBBYTIME;
-	S_StartSound(NULL, sfx_s3k63);
 }
 
-static void K_ArcadeLobbyPress(INT32 device)
+static void K_ArcadeLobbyPress(INT32 device, INT32 keynum)
 {
-	const SINT8 seat = K_ArcadeFindSeat(device);
+	const SINT8 seat = K_ArcadeFindSeat(device, keynum);
 
 	if (seat == 0)
 	{
@@ -812,9 +815,10 @@ static void K_ArcadeLobbyPress(INT32 device)
 	if (seat > 0)
 		return; // already in
 
-	// The game gives the keyboard to the first player only.
+	// The game gives the keyboard to the first player only: a second player
+	// on it (an encoder in keyboard mode) cannot be seated yet.
 	if (arcade.numseats >= MAXSPLITSCREENPLAYERS
-		|| device == KEYBOARD_MOUSE_DEVICE
+		|| (device == KEYBOARD_MOUSE_DEVICE && arcade.numseats > 0)
 		|| !K_ArcadeCanPay())
 	{
 		S_StartSound(NULL, sfx_s3kb2);
@@ -822,8 +826,23 @@ static void K_ArcadeLobbyPress(INT32 device)
 	}
 
 	K_ArcadePay();
-	arcade.seat[arcade.numseats++] = device;
+	arcade.seat[arcade.numseats] = device;
+	arcade.seatkey[arcade.numseats] = keynum;
+	arcade.numseats++;
 	S_StartSound(NULL, sfx_s3k63);
+}
+
+// A press of Start on the title: the join screen, its first seat taken.
+static void K_ArcadeOpenLobby(INT32 device, INT32 keynum)
+{
+	if (!K_ArcadeCanPay())
+	{
+		S_StartSound(NULL, sfx_s3kb2);
+		return;
+	}
+
+	K_ArcadeOpenLobbyEmpty();
+	K_ArcadeLobbyPress(device, keynum);
 }
 
 // From the title to the game's menus, the way M_StartControlPanel goes
@@ -865,6 +884,13 @@ static void K_ArcadeEnterMenus(menu_t *def)
 static void K_ArcadeLobbyDone(void)
 {
 	UINT8 i;
+
+	// A coin opened it and nobody pressed Start: the credits stay.
+	if (arcade.numseats == 0)
+	{
+		K_ArcadeToTitle();
+		return;
+	}
 
 	arcade.phase = ARCADE_FLOW;
 	arcade.stage = STAGE_NONE;
@@ -1241,6 +1267,34 @@ static void K_ArcadeOpenService(void)
 // Input and ticks
 //
 
+boolean K_ArcadeCoinResponder(event_t *ev, boolean responders)
+{
+	if (!arcade.active || ev->type != ev_keydown || ev->data2) // not a held key's repeat
+		return false;
+
+	if (!K_ArcadeHasKey(&arcade.coin, ev->data1))
+		return false;
+
+	// Typed in the chat or a menu's box, it is a character, not a coin. (The
+	// console's own keys never reach here.)
+	if (chat_on || menutyping.active)
+		return false;
+
+	K_ArcadeCoin();
+
+	// In coin mode, a coin on the attract opens the join screen (spec, 2);
+	// an attract demo gives way to the title first.
+	if (!arcade.freeplay && arcade.phase == ARCADE_TITLE)
+	{
+		arcade.coinlobby = true;
+
+		if (responders && demo.playback && demo.attract == DEMO_ATTRACT_TITLE)
+			G_CheckDemoStatus();
+	}
+
+	return true;
+}
+
 boolean K_ArcadeResponder(event_t *ev)
 {
 	boolean title, attract;
@@ -1255,17 +1309,7 @@ boolean K_ArcadeResponder(event_t *ev)
 
 	keynum = (ev->type == ev_keydown) ? ev->data1 : 0;
 
-	// A coin counts wherever it drops; its key does nothing else.
-	if (ev->type == ev_keydown && !ev->data2 && K_ArcadeHasKey(&arcade.coin, keynum))
-	{
-		K_ArcadeCoin();
-
-		// An attract demo gives way to the title, which shows the credits.
-		if (demo.playback && demo.attract == DEMO_ATTRACT_TITLE)
-			G_CheckDemoStatus();
-
-		return true;
-	}
+	// (The coin was counted before, in K_ArcadeCoinResponder.)
 
 	title = (gamestate == GS_TITLESCREEN && !menuactive);
 	attract = (demo.playback && demo.attract == DEMO_ATTRACT_TITLE);
@@ -1295,6 +1339,7 @@ boolean K_ArcadeResponder(event_t *ev)
 				arcade.pendingstart = start;
 				arcade.pendingtest = test;
 				arcade.pendingdevice = ev->device;
+				arcade.pendingkey = keynum;
 				G_CheckDemoStatus();
 			}
 		}
@@ -1304,14 +1349,14 @@ boolean K_ArcadeResponder(event_t *ev)
 				if (test)
 					K_ArcadeOpenService();
 				else if (start)
-					K_ArcadeOpenLobby(ev->device);
+					K_ArcadeOpenLobby(ev->device, keynum);
 				break;
 
 			case ARCADE_LOBBY:
 				if (test)
 					K_ArcadeOpenService();
 				else if (start)
-					K_ArcadeLobbyPress(ev->device);
+					K_ArcadeLobbyPress(ev->device, keynum);
 				break;
 
 			case ARCADE_SERVICE:
@@ -1345,7 +1390,14 @@ void K_ArcadeTitleTicker(void)
 	else if (arcade.pendingstart)
 	{
 		arcade.pendingstart = false;
-		K_ArcadeOpenLobby(arcade.pendingdevice);
+		K_ArcadeOpenLobby(arcade.pendingdevice, arcade.pendingkey);
+	}
+
+	if (arcade.coinlobby)
+	{
+		arcade.coinlobby = false;
+		if (arcade.phase == ARCADE_TITLE)
+			K_ArcadeOpenLobbyEmpty();
 	}
 
 	if (arcade.phase == ARCADE_LOBBY)

@@ -33,9 +33,11 @@
 #include "m_misc.h" // M_SaveConfig
 #include "m_random.h"
 #include "music.h"
+#include "r_draw.h" // R_GetTranslationColormap
 #include "r_skins.h"
 #include "s_sound.h"
 #include "sounds.h"
+#include "st_stuff.h" // faceprefix
 #include "v_video.h"
 
 #define ARCADE_INI "arcade.ini"
@@ -1092,25 +1094,72 @@ static boolean K_ArcadeLanInput(INT32 ch)
 	return true;
 }
 
+// A player's face, in the color they chose (the character's own if they
+// kept Default, as the character select shows it), fitted to a square of
+// side `size` centered on (cx, cy). The face's size is read from its patch,
+// not assumed: a small one is scaled up by a whole number, a big one down.
+static void K_ArcadeDrawFace(INT32 cx, INT32 cy, INT32 size, UINT8 p)
+{
+	const INT16 sk = setup_player[p].skin;
+	UINT16 color = setup_player[p].color;
+	patch_t *face;
+	INT32 w, h, big;
+	fixed_t scale;
+
+	if (sk < 0 || sk >= numskins)
+		return;
+
+	face = faceprefix[sk][FACE_WANTED];
+	if (face == NULL)
+		return;
+
+	if (color == SKINCOLOR_NONE)
+		color = skins[sk]->prefcolor;
+
+	w = SHORT(face->width);
+	h = SHORT(face->height);
+	big = max(w, h);
+	if (big <= 0)
+		return;
+
+	if (big <= size)
+		scale = (size / big) * FRACUNIT;
+	else
+		scale = FixedDiv(size * FRACUNIT, big * FRACUNIT);
+
+	V_DrawFixedPatch(
+		cx*FRACUNIT - (w * scale)/2 + SHORT(face->leftoffset) * scale,
+		cy*FRACUNIT - (h * scale)/2 + SHORT(face->topoffset) * scale,
+		scale, 0, face,
+		R_GetTranslationColormap(sk, (skincolornum_t)color, GTC_MENUCACHE));
+}
+
 static void K_ArcadeDrawLanWait(void)
 {
-	const INT32 boxw = 220, boxh = 120;
-	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 40;
+	const INT32 boxw = 220, boxh = 130;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 34;
+	const INT32 cellw = boxw / MAXSPLITSCREENPLAYERS;
+	const UINT8 n = min(setup_numplayers, MAXSPLITSCREENPLAYERS);
+	const INT32 left = BASEVIDWIDTH/2 - (n * cellw)/2;
 	UINT8 i;
 
 	V_DrawFill(x, y, boxw, boxh, 159);
 	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, 0, "LINKING CABINETS");
 
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + 24, 0,
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + 22, 0,
 		va("THIS CABINET: %u PLAYER%s", (unsigned)setup_numplayers,
 			(setup_numplayers == 1) ? "" : "S"));
 
-	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	// The cabinet's players side by side: P1, their face in their color,
+	// their character's name.
+	for (i = 0; i < n; i++)
 	{
 		const INT16 sk = setup_player[i].skin;
+		const INT32 cx = left + i*cellw + cellw/2;
 
-		V_DrawThinString(x + 40, y + 40 + i*10, 0, va("P%u", (unsigned)(i + 1)));
-		V_DrawThinString(x + 64, y + 40 + i*10, V_GRAYMAP,
+		V_DrawCenteredThinString(cx, y + 34, V_YELLOWMAP, va("P%u", (unsigned)(i + 1)));
+		K_ArcadeDrawFace(cx, y + 60, 32, i);
+		V_DrawCenteredThinString(cx, y + 80, V_GRAYMAP,
 			(sk >= 0 && sk < numskins) ? skins[sk]->realname : "?");
 	}
 

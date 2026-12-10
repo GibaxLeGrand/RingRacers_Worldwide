@@ -1942,10 +1942,11 @@ boolean K_ArcadeResponder(event_t *ev)
 	{
 		const boolean test = K_ArcadeHasKey(&arcade.test, keynum);
 
-		// On the attract, in coin mode, any button goes on once there is a
-		// credit (Gibax, 2026-12-10); in free play, Start.
+		// On the attract and the title, any button of any device goes on,
+		// as in the game (G_Responder: "any other key pops up menu"); in
+		// coin mode, once there is a credit (Gibax, 2026-12-10).
 		const boolean start = K_ArcadeHasKey(&arcade.start, keynum)
-			|| (!arcade.freeplay && arcade.credits > 0 && !test && K_ArcadeIsButton(keynum));
+			|| ((arcade.freeplay || arcade.credits > 0) && !test && K_ArcadeIsButton(keynum));
 
 		// The HUD and fullscreen toggles.
 		if (keynum == KEY_F3 || keynum == KEY_F11)

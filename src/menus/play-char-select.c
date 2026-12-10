@@ -457,17 +457,13 @@ static boolean M_HandlePressStart(setup_player_t *p, UINT8 num)
 	if (optionsmenu.profile)
 		return false;	// Don't allow for the possibility of SOMEHOW another player joining in.
 
-	// WORLDWIDE: in the arcade mode, the players were seated at its join
-	// screen; none joins here, none leaves (k_arcade.c).
-	if (K_ArcadeActive())
-		return false;
-
 	// Detect B press first ... this means P1 can actually exit out of the menu.
 	if (M_MenuBackPressed(num))
 	{
 		M_SetMenuDelay(num);
 
-		if (num == 0)
+		// WORLDWIDE: no leaving, in the arcade mode.
+		if (num == 0 && !K_ArcadeActive())
 		{
 			// We're done here.
 			memset(setup_player, 0, sizeof(setup_player));	// Reset this to avoid funky things with profile display.
@@ -510,6 +506,25 @@ static boolean M_HandlePressStart(setup_player_t *p, UINT8 num)
 
 		if (M_DeviceAvailable(device, setup_numplayers) == true)
 		{
+			// WORLDWIDE: the arcade mode (k_arcade.c): the player joins for
+			// a credit, as Guest, straight to the characters.
+			if (K_ArcadeActive())
+			{
+				G_ResetAllDeviceResponding();
+				p->delay = MENUDELAYTIME;
+
+				if (!K_ArcadePayJoin())
+					return false;
+
+				for (j = num + 1; j < MAXSPLITSCREENPLAYERS; j++)
+					G_SetDeviceForPlayer(j, -1);
+
+				M_CharacterSelectSeat(num, device);
+				menucmd[num].buttonsHeld |= MBT_X;
+				S_StartSound(NULL, sfx_s3k65);
+				return true;
+			}
+
 			// Available!! Let's use this one!!
 
 			// if P1 is setting up using keyboard (device 0), save their last used device.
@@ -1504,8 +1519,9 @@ static void M_MPConfirmCharacterSelection(void)
 	M_ClearMenus(true);
 }
 
-// WORLDWIDE: the arcade mode (k_arcade.c). A player seated at its join
-// screen comes in on their device, as Guest, straight to the characters.
+// WORLDWIDE: the arcade mode (k_arcade.c). A player who started the session
+// or joined it comes in on their device, as Guest, straight to the
+// characters.
 // (A profile from a USB stick or an SD card will have them go through the
 // profiles first.)
 void M_CharacterSelectSeat(UINT8 num, INT32 device)
@@ -1671,7 +1687,8 @@ void M_CharacterSelectTick(void)
 
 				CV_StealthSetValue(&cv_splitplayers, setup_numplayers);
 
-				// WORLDWIDE: in the arcade mode, its vote on the mode (k_arcade.c).
+				// WORLDWIDE: in the arcade mode, the LAN wait, then the vote
+				// on the mode (k_arcade.c).
 				if (K_ArcadeActive())
 					K_ArcadeCharactersDone();
 				else

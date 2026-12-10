@@ -325,13 +325,14 @@ void D_ProcessEvents(boolean callresponders)
 			continue; // ate the event
 		}
 
-		// update keys current state
-		G_MapEventsToControls(ev);
-
 		// WORLDWIDE: the arcade's coin, counted even when the responders are
-		// skipped (a wipe): a coin is money (k_arcade.c).
+		// skipped (a wipe): a coin is money. Before the controls, so that it
+		// is none of the game's buttons: no player joins with it (k_arcade.c).
 		if (K_ArcadeCoinResponder(ev))
 			continue;
+
+		// update keys current state
+		G_MapEventsToControls(ev);
 
 		if (!callresponders)
 			continue; // eat

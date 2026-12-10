@@ -49,8 +49,8 @@
 #define ARCADE_XP_COIN 50 // a coin or credit (spec, 5.2)
 
 // The session's timers (spec, 2).
-#define ARCADE_LOBBYTIME (45*TICRATE)
 #define ARCADE_CHARSTIME (60*TICRATE)
+#define ARCADE_LANTIME (30*TICRATE)
 #define ARCADE_MODETIME (20*TICRATE)
 #define ARCADE_COURSETIME (30*TICRATE)
 
@@ -93,7 +93,6 @@ typedef struct
 typedef enum
 {
 	ARCADE_TITLE,   // attract: the title and its demos
-	ARCADE_LOBBY,   // the join screen
 	ARCADE_SERVICE, // the operator's screen
 	ARCADE_FLOW,    // the session's screens, then its game
 } arcadephase_t;
@@ -101,7 +100,8 @@ typedef enum
 typedef enum
 {
 	STAGE_NONE,
-	STAGE_CHARS,  // the game's character select
+	STAGE_CHARS,  // the game's character select, where the players join
+	STAGE_LAN,    // the wait for the other cabinets on the LAN
 	STAGE_MODE,   // the vote on the mode
 	STAGE_COURSE, // the game's cup, course and time attack screens
 } arcadestage_t;
@@ -150,13 +150,6 @@ static struct
 
 	arcadephase_t phase;
 
-	// The join screen: each seat's device (the game's, KEYBOARD_MOUSE_DEVICE
-	// or a gamepad's), in the order they pressed Start.
-	INT32 seat[MAXSPLITSCREENPLAYERS];
-	INT32 seatkey[MAXSPLITSCREENPLAYERS]; // the key: two players on one keyboard
-	UINT8 numseats;
-	tic_t lobbyleft;
-
 	// The session's screens.
 	arcadestage_t stage;
 	tic_t stageleft;
@@ -166,12 +159,11 @@ static struct
 	// The service screen.
 	UINT8 serviceitem;
 
-	// A press of Start or Test during an attract demo, acted on once the
-	// title is back.
+	// A press of Start or Test on the title or during an attract demo, acted
+	// on by the title's ticker.
 	boolean pendingstart;
 	boolean pendingtest;
 	INT32 pendingdevice;
-	INT32 pendingkey;
 } arcade;
 
 // The machine's levels: each State's last level and what a level in it costs
@@ -670,7 +662,6 @@ static void K_ArcadeToTitle(void)
 {
 	arcade.phase = ARCADE_TITLE;
 	arcade.stage = STAGE_NONE;
-	arcade.numseats = 0;
 	arcade.pendingstart = arcade.pendingtest = false;
 }
 
@@ -711,7 +702,7 @@ boolean K_ArcadeActive(void)
 
 boolean K_ArcadeHoldsTitle(void)
 {
-	return (arcade.active && (arcade.phase == ARCADE_LOBBY || arcade.phase == ARCADE_SERVICE));
+	return (arcade.active && arcade.phase == ARCADE_SERVICE);
 }
 
 boolean K_ArcadeTryCode(const char *password)
@@ -763,7 +754,7 @@ static boolean K_ArcadeCanPay(void)
 	return (arcade.freeplay || arcade.credits > 0);
 }
 
-// A seat is paid as its player presses Start: one credit, none in free play.
+// A player pays as they come in: one credit, none in free play.
 static void K_ArcadePay(void)
 {
 	if (arcade.freeplay)
@@ -773,92 +764,24 @@ static void K_ArcadePay(void)
 	K_ArcadeSaveDat();
 }
 
-// A seat is a controller; on the keyboard, also the key, so that an arcade
-// encoder in keyboard mode (1 and 2 for the starts) never takes player 2's
-// Start for player 1's.
-static SINT8 K_ArcadeFindSeat(INT32 device, INT32 keynum)
+boolean K_ArcadeCanJoin(void)
 {
-	UINT8 i;
-
-	for (i = 0; i < arcade.numseats; i++)
-	{
-		if (arcade.seat[i] == device
-			&& (device != KEYBOARD_MOUSE_DEVICE || arcade.seatkey[i] == keynum))
-			return (SINT8)i;
-	}
-
-	return -1;
+	return (!arcade.active || K_ArcadeCanPay());
 }
 
-// The key a keyboard seat answers to: its Start. A player who came in with
-// any other button (coin mode) gets the first Start key of the keyboard, the
-// first player's on an encoder ("1").
-static INT32 K_ArcadeSeatKey(INT32 keynum)
+boolean K_ArcadePayJoin(void)
 {
-	UINT8 i;
+	if (!arcade.active)
+		return true;
 
-	if (K_ArcadeHasKey(&arcade.start, keynum))
-		return keynum;
-
-	for (i = 0; i < arcade.start.num; i++)
-	{
-		if (arcade.start.key[i] > 0 && arcade.start.key[i] < KEY_JOY1)
-			return arcade.start.key[i];
-	}
-
-	return keynum;
-}
-
-static void K_ArcadeOpenLobbyEmpty(void)
-{
-	arcade.phase = ARCADE_LOBBY;
-	arcade.numseats = 0;
-	arcade.lobbyleft = ARCADE_LOBBYTIME;
-}
-
-static void K_ArcadeLobbyPress(INT32 device, INT32 keynum)
-{
-	const SINT8 seat = K_ArcadeFindSeat(device, keynum);
-
-	if (seat == 0)
-	{
-		// The first player's Start again: no more waiting.
-		arcade.lobbyleft = 0;
-		return;
-	}
-
-	if (seat > 0)
-		return; // already in
-
-	// The game gives the keyboard to the first player only: a second player
-	// on it (an encoder in keyboard mode) cannot be seated yet.
-	if (arcade.numseats >= MAXSPLITSCREENPLAYERS
-		|| (device == KEYBOARD_MOUSE_DEVICE && arcade.numseats > 0)
-		|| !K_ArcadeCanPay())
-	{
-		S_StartSound(NULL, sfx_s3kb2);
-		return;
-	}
-
-	K_ArcadePay();
-	arcade.seat[arcade.numseats] = device;
-	arcade.seatkey[arcade.numseats] = K_ArcadeSeatKey(keynum);
-	arcade.numseats++;
-	S_StartSound(NULL, sfx_s3k63);
-}
-
-// A press of Start on the title (in coin mode, of any button with a credit):
-// the join screen, its first seat taken.
-static void K_ArcadeOpenLobby(INT32 device, INT32 keynum)
-{
 	if (!K_ArcadeCanPay())
 	{
 		S_StartSound(NULL, sfx_s3kb2);
-		return;
+		return false;
 	}
 
-	K_ArcadeOpenLobbyEmpty();
-	K_ArcadeLobbyPress(device, keynum);
+	K_ArcadePay();
+	return true;
 }
 
 // From the title to the game's menus, the way M_StartControlPanel goes
@@ -895,26 +818,18 @@ static void K_ArcadeEnterMenus(menu_t *def)
 	M_UpdateMenuBGImage(true);
 }
 
-// The end of the join screen: the game's character select, every seat in
-// on its own device, as Guest.
-static void K_ArcadeLobbyDone(void)
+// A press on the title: its credit, then the game's character select, its
+// player in on their device, as Guest. The others join there.
+static void K_ArcadeStartSession(INT32 device)
 {
-	UINT8 i;
-
-	// Nobody seated (cannot happen today): back to the title.
-	if (arcade.numseats == 0)
-	{
-		K_ArcadeToTitle();
+	if (!K_ArcadePayJoin())
 		return;
-	}
 
 	arcade.phase = ARCADE_FLOW;
 	arcade.stage = STAGE_NONE;
 
 	K_ArcadeEnterMenus(&PLAY_CharSelectDef);
-
-	for (i = 0; i < arcade.numseats; i++)
-		M_CharacterSelectSeat(i, arcade.seat[i]);
+	M_CharacterSelectSeat(0, device);
 }
 
 //
@@ -1095,6 +1010,108 @@ static void K_ArcadeDrawModeVote(void)
 	}
 }
 
+//
+// The LAN wait (spec, 2): after the characters, so that each cabinet knows
+// how many players it brings -- the game takes 16 (MAXPLAYERS).
+//
+
+static boolean K_ArcadeLanInput(INT32 ch);
+static void K_ArcadeDrawLanWait(void);
+static boolean K_ArcadeBlinkOn(void);
+
+static menuitem_t ARCADE_LanMenu[] =
+{
+	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0},
+};
+
+static menu_t ARCADE_LanDef = {
+	sizeof (ARCADE_LanMenu) / sizeof (menuitem_t),
+	NULL,
+	0,
+	ARCADE_LanMenu,
+	0, 0,
+	0, 0,
+	MBF_CANTRESTORE,
+	NULL,
+	1, 5,
+	K_ArcadeDrawLanWait,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	K_ArcadeLanInput
+};
+
+// Start, or a confirm, from a player at this cabinet: no more waiting. Not
+// in the screen's first second, so that the presses that ended the
+// characters do not skip it.
+static void K_ArcadeLanGo(void)
+{
+	if (arcade.stage != STAGE_LAN || ARCADE_LANTIME - arcade.stageleft < TICRATE)
+		return;
+
+	arcade.stageleft = 0;
+}
+
+static boolean K_ArcadeLanInput(INT32 ch)
+{
+	UINT8 i;
+
+	(void)ch;
+
+	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		if (menucmd[i].delay > 0)
+			continue;
+
+		if (M_MenuConfirmPressed(i) || M_MenuButtonPressed(i, MBT_START))
+		{
+			M_SetMenuDelay(i);
+			K_ArcadeLanGo();
+		}
+	}
+
+	return true;
+}
+
+static void K_ArcadeDrawLanWait(void)
+{
+	const INT32 boxw = 220, boxh = 120;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 40;
+	UINT8 i;
+
+	V_DrawFill(x, y, boxw, boxh, 159);
+	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, 0, "LINKING CABINETS");
+
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + 24, 0,
+		va("THIS CABINET: %u PLAYER%s", (unsigned)setup_numplayers,
+			(setup_numplayers == 1) ? "" : "S"));
+
+	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		const INT16 sk = setup_player[i].skin;
+
+		V_DrawThinString(x + 40, y + 40 + i*10, 0, va("P%u", (unsigned)(i + 1)));
+		V_DrawThinString(x + 64, y + 40 + i*10, V_GRAYMAP,
+			(sk >= 0 && sk < numskins) ? skins[sk]->realname : "?");
+	}
+
+	// The call itself (spec, 2) is the next piece: the cabinets found, each
+	// one's players, up to MAXPLAYERS in all.
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 32, V_GRAYMAP,
+		va("PLAYERS: %u / %u", (unsigned)setup_numplayers, (unsigned)MAXPLAYERS));
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 22, V_GRAYMAP, "LAN: NOT WIRED YET");
+
+	if (K_ArcadeBlinkOn())
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_YELLOWMAP, "PRESS START TO GO");
+}
+
+static void K_ArcadeOpenLanWait(void)
+{
+	ARCADE_LanDef.lastOn = 0;
+	M_SetupNextMenu(&ARCADE_LanDef, false);
+}
+
 void K_ArcadeCharactersDone(void)
 {
 	UINT8 i;
@@ -1108,7 +1125,7 @@ void K_ArcadeCharactersDone(void)
 			CV_StealthSet(&cv_playername[i], skins[s]->realname);
 	}
 
-	K_ArcadeOpenModeVote();
+	K_ArcadeOpenLanWait();
 }
 
 //
@@ -1136,6 +1153,8 @@ static arcadestage_t K_ArcadeStageOf(const menu_t *m)
 {
 	if (m == &PLAY_CharSelectDef)
 		return STAGE_CHARS;
+	if (m == &ARCADE_LanDef)
+		return STAGE_LAN;
 	if (m == &ARCADE_ModeDef)
 		return STAGE_MODE;
 	if (m == &PLAY_CupSelectDef || m == &PLAY_LevelSelectDef || m == &PLAY_TimeAttackDef)
@@ -1148,6 +1167,7 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 	switch (stage)
 	{
 		case STAGE_CHARS: return ARCADE_CHARSTIME;
+		case STAGE_LAN: return ARCADE_LANTIME;
 		case STAGE_MODE: return ARCADE_MODETIME;
 		case STAGE_COURSE: return ARCADE_COURSETIME;
 		default: return 0;
@@ -1188,6 +1208,12 @@ void K_ArcadeMenuTicker(void)
 	{
 		case STAGE_CHARS:
 			M_CharacterSelectForceReady();
+			break;
+
+		case STAGE_LAN:
+			// Once; again a second later if the screen is still there.
+			K_ArcadeOpenModeVote();
+			arcade.stageleft = TICRATE;
 			break;
 
 		case STAGE_MODE:
@@ -1272,9 +1298,7 @@ static void K_ArcadeServicePress(INT32 keynum)
 
 static void K_ArcadeOpenService(void)
 {
-	// A seat already paid is the operator's to give back (CLEAR CREDITS).
 	arcade.phase = ARCADE_SERVICE;
-	arcade.numseats = 0;
 	arcade.serviceitem = 0;
 	S_StartSound(NULL, sfx_s3k63);
 }
@@ -1324,6 +1348,19 @@ boolean K_ArcadeResponder(event_t *ev)
 
 	// (The coin was counted before, in K_ArcadeCoinResponder.)
 
+	// The LAN wait: the operator's Start keys go on (the menu takes the
+	// players' confirm and Start).
+	if (menuactive && arcade.phase == ARCADE_FLOW && currentMenu == &ARCADE_LanDef)
+	{
+		if (ev->type == ev_keydown && !ev->data2 && K_ArcadeHasKey(&arcade.start, keynum))
+		{
+			K_ArcadeLanGo();
+			return true;
+		}
+
+		return false;
+	}
+
 	title = (gamestate == GS_TITLESCREEN && !menuactive);
 	attract = (demo.playback && demo.attract == DEMO_ATTRACT_TITLE);
 
@@ -1341,11 +1378,9 @@ boolean K_ArcadeResponder(event_t *ev)
 		const boolean test = K_ArcadeHasKey(&arcade.test, keynum);
 
 		// On the attract, in coin mode, any button goes on once there is a
-		// credit (Gibax, 2026-12-10); in free play, and to join on the join
-		// screen, Start.
+		// credit (Gibax, 2026-12-10); in free play, Start.
 		const boolean start = K_ArcadeHasKey(&arcade.start, keynum)
-			|| (arcade.phase == ARCADE_TITLE && !arcade.freeplay && arcade.credits > 0
-				&& !test && K_ArcadeIsButton(keynum));
+			|| (!arcade.freeplay && arcade.credits > 0 && !test && K_ArcadeIsButton(keynum));
 
 		// The HUD and fullscreen toggles.
 		if (keynum == KEY_F3 || keynum == KEY_F11)
@@ -1358,24 +1393,21 @@ boolean K_ArcadeResponder(event_t *ev)
 				arcade.pendingstart = start;
 				arcade.pendingtest = test;
 				arcade.pendingdevice = ev->device;
-				arcade.pendingkey = keynum;
 				G_CheckDemoStatus();
 			}
 		}
 		else switch (arcade.phase)
 		{
 			case ARCADE_TITLE:
+				// The session starts on the title's next tic, out of the
+				// event loop, the way an attract demo's press does.
 				if (test)
 					K_ArcadeOpenService();
-				else if (start)
-					K_ArcadeOpenLobby(ev->device, keynum);
-				break;
-
-			case ARCADE_LOBBY:
-				if (test)
-					K_ArcadeOpenService();
-				else if (start)
-					K_ArcadeLobbyPress(ev->device, keynum);
+				else if (start && !arcade.pendingstart)
+				{
+					arcade.pendingstart = true;
+					arcade.pendingdevice = ev->device;
+				}
 				break;
 
 			case ARCADE_SERVICE:
@@ -1409,16 +1441,8 @@ void K_ArcadeTitleTicker(void)
 	else if (arcade.pendingstart)
 	{
 		arcade.pendingstart = false;
-		K_ArcadeOpenLobby(arcade.pendingdevice, arcade.pendingkey);
-	}
-
-	if (arcade.phase == ARCADE_LOBBY)
-	{
-		if (arcade.lobbyleft > 0)
-			arcade.lobbyleft--;
-
-		if (arcade.lobbyleft == 0)
-			K_ArcadeLobbyDone();
+		if (arcade.phase == ARCADE_TITLE)
+			K_ArcadeStartSession(arcade.pendingdevice);
 	}
 }
 
@@ -1476,36 +1500,6 @@ static void K_ArcadeDrawPressStart(void)
 			arcade.freeplay ? "PRESS START"
 			: (arcade.credits > 0) ? "PRESS ANY BUTTON" : "INSERT COIN");
 	}
-}
-
-static void K_ArcadeDrawLobby(void)
-{
-	const INT32 boxw = 200, boxh = 114;
-	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 50;
-	UINT8 i;
-
-	V_DrawFill(x, y, boxw, boxh, 159);
-
-	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, 0, "JOIN IN!");
-	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 20, V_YELLOWMAP,
-		va("%u", (unsigned)((arcade.lobbyleft + TICRATE - 1) / TICRATE)));
-
-	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
-	{
-		const INT32 ly = y + 40 + i*14;
-
-		V_DrawThinString(x + 16, ly, 0, va("PLAYER %u", (unsigned)(i + 1)));
-
-		if (i < arcade.numseats)
-			V_DrawRightAlignedThinString(x + boxw - 16, ly, V_GREENMAP, "READY");
-		else if (K_ArcadeBlinkOn())
-			V_DrawRightAlignedThinString(x + boxw - 16, ly, V_GRAYMAP,
-				K_ArcadeCanPay() ? "PRESS START" : "INSERT COIN");
-	}
-
-	// The LAN call (spec, 2) is the next piece of this screen.
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 22, V_GRAYMAP, "LAN: NOT WIRED YET");
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_GRAYMAP, "PLAYER 1: START TO GO");
 }
 
 static void K_ArcadeDrawService(void)
@@ -1573,6 +1567,11 @@ void K_ArcadeDrawer(void)
 			V_DrawRightAlignedMenuString(BASEVIDWIDTH - 8, 6, V_SNAPTOTOP|V_SNAPTORIGHT|V_YELLOWMAP,
 				va("%u", (unsigned)((arcade.stageleft + TICRATE - 1) / TICRATE)));
 		}
+
+		// The credits, while the players join.
+		if (arcade.phase == ARCADE_FLOW && arcade.stage == STAGE_CHARS
+			&& currentMenu == &PLAY_CharSelectDef)
+			K_ArcadeDrawCredits();
 		return;
 	}
 
@@ -1586,9 +1585,7 @@ void K_ArcadeDrawer(void)
 	if (title && arcade.phase != ARCADE_SERVICE)
 		K_ArcadeDrawLevel();
 
-	if (title && arcade.phase == ARCADE_LOBBY)
-		K_ArcadeDrawLobby();
-	else if (title && arcade.phase == ARCADE_SERVICE)
+	if (title && arcade.phase == ARCADE_SERVICE)
 		K_ArcadeDrawService();
 	else
 		K_ArcadeDrawPressStart();

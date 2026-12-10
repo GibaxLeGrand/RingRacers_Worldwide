@@ -83,6 +83,8 @@
 #include "m_easing.h"
 #include "sanitize.h"
 
+#include "k_arcade.h" // WORLDWIDE: the arcade mode
+
 #ifdef PC_DOS
 #include <stdio.h> // for snprintf
 int	snprintf(char *str, size_t n, const char *fmt, ...);
@@ -2062,7 +2064,9 @@ static void M_DrawCharSelectPreview(UINT8 num)
 
 	if ((setup_animcounter/10) & 1)
 	{
-		if (p->mdepth == CSSTEP_NONE && num == setup_numplayers && gamestate == GS_MENU)
+		// WORLDWIDE: no PRESS START without a credit, in the arcade mode.
+		if (p->mdepth == CSSTEP_NONE && num == setup_numplayers && gamestate == GS_MENU
+			&& K_ArcadeCanJoin())
 		{
 			V_DrawScaledPatch(x+1, y+36, 0, W_CachePatchName("4PSTART", PU_CACHE));
 		}

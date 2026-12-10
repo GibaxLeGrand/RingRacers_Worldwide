@@ -22,15 +22,18 @@
 ///   neither read for unlocks nor written while the mode is on; leaving the
 ///   mode quits the game, which starts as itself next time.
 ///
-/// The session (spec, 2): the title and its demos, with the machine's level
-/// and INSERT COIN or PRESS START. A press of Start opens the join screen:
-/// 45 s for the players at this machine (and, once the LAN call is written,
-/// the cabinets on the LAN) to press theirs; the first player's Start again
-/// ends it. Then the game's character select, every player seated as Guest
-/// (a profile from a USB stick or an SD card comes later), a Guest taking
-/// its character's name -- 60 s; the vote on the mode, 3 modes alone, 3
-/// others together -- 20 s; the cup and course -- 30 s; and the race. When
-/// a timer runs out, the choice at hand is made.
+/// The session (spec, 2, in the order Gibax set on 2026-12-10): the title
+/// and its demos, with the machine's level and INSERT COIN, PRESS ANY BUTTON
+/// (coin mode, a credit in) or PRESS START (free play). The press pays its
+/// credit and opens the game's character select, its player seated as Guest
+/// (a profile from a USB stick or an SD card comes later); the other players
+/// at this cabinet join there with any button, a credit each, until everyone
+/// in is ready -- 60 s. A Guest takes its character's name. So the cabinet
+/// knows how many it brings before the LAN wait: the other cabinets on the
+/// LAN (once the call is written), within the game's 16 players; Start goes
+/// on without waiting -- 30 s. Then the vote on the mode, 3 modes alone, 3
+/// others together -- 20 s; the cup and course -- 30 s; and the race. When a
+/// timer runs out, the choice at hand is made.
 ///
 /// The coin, start and test keys, the code and the coin rules are read from
 /// arcade.ini in the game's home folder, written with its defaults the first
@@ -52,8 +55,8 @@ void K_ArcadeInit(void);
 /** Whether the arcade mode is on. */
 boolean K_ArcadeActive(void);
 
-/** Whether the arcade's title is busy (join or service screen): no attract
-    demo starts. */
+/** Whether the arcade's title is busy (the service screen): no attract demo
+    starts. */
 boolean K_ArcadeHoldsTitle(void);
 
 /** The operator's code, typed as a password (lowercase): turns the mode on.
@@ -66,13 +69,22 @@ boolean K_ArcadeTryCode(const char *password);
 boolean K_ArcadeCoinResponder(event_t *ev);
 
 /** Before the menus and the game see an event: on the arcade's title, every
-    key. In coin mode, with a credit, any button there opens the join screen
-    (Gibax, 2026-12-10); in free play, Start. True when the event was taken. */
+    key -- in coin mode, any button with a credit starts a session (Gibax,
+    2026-12-10); in free play, Start. On the LAN wait, Start goes on. True
+    when the event was taken. */
 boolean K_ArcadeResponder(event_t *ev);
 
-/** Each tic of the title screen: the join screen's countdown, and a press
-    taken during an attract demo, acted on once the title is back. */
+/** Each tic of the title screen: a press taken there or during an attract
+    demo, acted on once the title is back. */
 void K_ArcadeTitleTicker(void);
+
+/** The character select asks before a player joins: false in coin mode
+    without a credit (no PRESS START drawn for the next player then). */
+boolean K_ArcadeCanJoin(void);
+
+/** A player joins the character select: their credit is paid, or refused
+    with a sound. True when they may join. */
+boolean K_ArcadePayJoin(void);
 
 /** M_StartControlPanel asks: true when the menus must not open (the main
     menu, the pause). A finished game is sent back to the title. */
@@ -81,7 +93,8 @@ boolean K_ArcadeRefusesMenu(void);
 /** Each tic of the menus, before their input: the session's timers. */
 void K_ArcadeMenuTicker(void);
 
-/** The character select's end, everyone ready: the mode vote. */
+/** The character select's end, everyone ready: the LAN wait, then the vote
+    on the mode. */
 void K_ArcadeCharactersDone(void);
 
 /** Over everything but the console: the title's overlays, the session's

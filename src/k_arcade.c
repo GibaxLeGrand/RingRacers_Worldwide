@@ -489,9 +489,17 @@ static void K_ArcadeSetIniValue(const char *name, const char *value)
 	char path[512];
 	char out[8192];
 	char line[512];
+	char setting[256];
 	size_t len = 0;
 	boolean found = false;
 	FILE *f;
+
+	// The line is built once, here, into a buffer of its own: va() has a
+	// single buffer, and a value made by va() that goes through va() again
+	// is read while it is overwritten (the first test's arcade.ini had
+	// "coins_per_credit = coins_per_credit = ..." and a screen of blank
+	// lines).
+	snprintf(setting, sizeof setting, "%s = %s\n", name, value);
 
 	K_ArcadeWriteDefaultIni();
 	K_ArcadePath(path, sizeof path, ARCADE_INI);
@@ -525,7 +533,7 @@ static void K_ArcadeSetIniValue(const char *name, const char *value)
 
 			if (!found && !strcmp(k, name))
 			{
-				text = va("%s = %s\n", name, value);
+				text = setting;
 				found = true;
 			}
 
@@ -539,11 +547,10 @@ static void K_ArcadeSetIniValue(const char *name, const char *value)
 
 	if (!found)
 	{
-		const char *text = va("%s = %s\n", name, value);
-		if (len + strlen(text) + 1 < sizeof out)
+		if (len + strlen(setting) + 1 < sizeof out)
 		{
-			strlcpy(out + len, text, sizeof out - len);
-			len += strlen(text);
+			strlcpy(out + len, setting, sizeof out - len);
+			len += strlen(setting);
 		}
 	}
 
@@ -1251,9 +1258,13 @@ static void K_ArcadeServiceChoose(void)
 			break;
 
 		case SERVICE_COINS:
+		{
+			char n[4];
 			arcade.coinspercredit = (UINT8)((arcade.coinspercredit % 9) + 1);
-			K_ArcadeSetIniValue("coins_per_credit", va("%u", (unsigned)arcade.coinspercredit));
+			snprintf(n, sizeof n, "%u", (unsigned)arcade.coinspercredit);
+			K_ArcadeSetIniValue("coins_per_credit", n);
 			break;
+		}
 
 		case SERVICE_CLEAR:
 			arcade.credits = arcade.coins = 0;

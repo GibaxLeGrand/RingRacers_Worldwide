@@ -23,6 +23,7 @@
 #include "g_state.h"
 #include "hu_stuff.h" // chat_on
 #include "i_system.h"
+#include "i_time.h" // I_GetTime
 #include "k_follower.h"
 #include "k_menu.h"
 #include "k_profiles.h"

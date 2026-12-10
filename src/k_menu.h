@@ -898,6 +898,10 @@ void M_SetupReadyExplosions(boolean charsel, UINT16 basex, UINT16 basey, UINT16 
 boolean M_CharacterSelectForceInAction(void);
 boolean M_CharacterSelectHandler(INT32 choice);
 void M_CharacterSelectTick(void);
+// WORLDWIDE: the arcade mode (k_arcade.c): a player seated at its join
+// screen, and its character timer running out.
+void M_CharacterSelectSeat(UINT8 num, INT32 device);
+void M_CharacterSelectForceReady(void);
 boolean M_CharacterSelectQuit(void);
 
 void M_SetupPlayMenu(INT32 choice);

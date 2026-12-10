@@ -25,6 +25,7 @@
 #include "g_game.h"
 #include "r_skins.h"
 #include "z_zone.h"
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 namespace fs = std::filesystem;
 
@@ -313,6 +314,11 @@ void srb2::save_ng_gamedata()
 // Saves the main data file, which stores information such as emblems found, etc.
 void G_SaveGameData(void)
 {
+	// WORLDWIDE: the arcade mode has its own save, arcade.dat; the game's
+	// is left as it is (k_arcade.c).
+	if (K_ArcadeActive())
+		return;
+
 	try
 	{
 		srb2::save_ng_gamedata();

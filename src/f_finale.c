@@ -51,6 +51,7 @@
 #include "music.h"
 #include "k_credits.h"
 #include "i_sound.h"
+#include "k_arcade.h" // the arcade's title (Arcade Edition)
 
 // Stage of animation:
 // 0 = text, 1 = art screen
@@ -1832,7 +1833,8 @@ void F_StartTitleScreen(void)
 	else
 		wipegamestate = GS_TITLESCREEN;
 
-	cache_gametrulystarted = M_GameTrulyStarted();
+	// WORLDWIDE: the arcade's title is the full one, demos and all (k_arcade.c).
+	cache_gametrulystarted = (M_GameTrulyStarted() || K_ArcadeActive());
 
 	if (cache_gametrulystarted == true
 		&& titlemap
@@ -2243,6 +2245,10 @@ void F_TitleScreenTicker(boolean run)
 		}
 	}
 
+	// WORLDWIDE: a press taken during an attract demo, once the title is back.
+	if (run)
+		K_ArcadeTitleTicker();
+
 	// don't trigger if doing anything besides idling on title
 	if (gameaction != ga_nothing || gamestate != GS_TITLESCREEN)
 		return;
@@ -2307,7 +2313,8 @@ void F_TitleScreenTicker(boolean run)
 	}
 
 	// no demos to play? or, are they disabled?
-	if (!cv_rollingdemos.value || cache_gametrulystarted == false)
+	if ((!cv_rollingdemos.value && !K_ArcadeActive()) || cache_gametrulystarted == false
+		|| K_ArcadeHoldsTitle()) // WORLDWIDE: not over the arcade's join or service screen
 		return;
 
 	#if defined (TESTERS)

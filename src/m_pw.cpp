@@ -39,6 +39,7 @@
 #include "s_sound.h"
 #include "sounds.h"
 #include "z_zone.h"
+#include "k_arcade.h" // K_ArcadeTryCode
 
 namespace
 {
@@ -745,6 +746,10 @@ try_password_e M_TryPassword(const char *password, boolean conditions)
 	// Normalize input casing
 	srb2::String key = password;
 	strlwr((char*)key.data());
+
+	// WORLDWIDE: the arcade mode's code, from arcade.ini (k_arcade.c).
+	if (K_ArcadeTryCode(key.c_str()))
+		return M_PW_EXTRAS;
 
 	UINT8 key_hash[M_PW_HASH_SIZE];
 	M_HashPassword(key_hash, key.c_str(), kRRSalt);

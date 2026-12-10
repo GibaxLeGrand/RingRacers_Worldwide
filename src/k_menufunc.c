@@ -27,6 +27,7 @@
 #include "m_misc.h"
 #include "m_cond.h"
 #include "music.h"
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 #ifdef HAVE_DISCORDRPC
 #include "discord.h"
@@ -764,6 +765,10 @@ void M_StartControlPanel(void)
 		return;
 	}
 
+	// WORLDWIDE: the arcade mode has no main menu and no pause (k_arcade.c).
+	if (K_ArcadeRefusesMenu())
+		return;
+
 	INT32 i;
 
 	G_ResetAllDeviceGameKeyDown();
@@ -1049,6 +1054,10 @@ void M_GoBack(INT32 choice)
 	const INT16 behaviourflags = currentMenu->behaviourflags;
 
 	(void)choice;
+
+	// WORLDWIDE: the arcade mode never goes back a screen (k_arcade.c).
+	if (K_ArcadeActive())
+		return;
 
 	noFurtherInput = true;
 	currentMenu->lastOn = itemOn;
@@ -1492,6 +1501,9 @@ void M_Ticker(void)
 			menucmd[i].delay--;
 		}
 	}
+
+	// WORLDWIDE: the arcade session's timers, before the input (k_arcade.c).
+	K_ArcadeMenuTicker();
 
 	if (noFurtherInput == false)
 	{

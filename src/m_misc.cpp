@@ -61,6 +61,8 @@
 // So that the screenshot menu auto-updates...
 #include "k_menu.h"
 
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
+
 #ifdef HWRENDER
 #include "hardware/hw_main.h"
 #endif
@@ -699,6 +701,11 @@ void M_SaveConfig(const char *filename)
 
 	// make sure not to write back the config until it's been correctly loaded
 	if (!gameconfig_loaded)
+		return;
+
+	// WORLDWIDE: what the arcade mode sets (names, characters, rules) is not
+	// the game's config (k_arcade.c).
+	if (K_ArcadeActive())
 		return;
 
 	// can change the file name

@@ -22,6 +22,7 @@
 #include "../../m_misc.h" // FIL_FileExists
 #include "../../d_main.h" // D_ClearState
 #include "../../m_cond.h" // Condition Sets
+#include "../../k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 menuitem_t PLAY_CupSelect[] =
 {
@@ -196,6 +197,10 @@ static boolean M_GPTutorialRecommendation(cupheader_t *cup)
 {
 	// Only applies to GP.
 	if (levellist.levelsearch.grandprix == false)
+		return false;
+
+	// WORLDWIDE: the arcade mode has no tutorial (k_arcade.c).
+	if (K_ArcadeActive())
 		return false;
 
 	// Does this not have a Tutorial Recommendation?

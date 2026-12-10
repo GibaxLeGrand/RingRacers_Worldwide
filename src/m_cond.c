@@ -34,6 +34,7 @@
 #include "k_pwrlv.h"
 #include "k_profiles.h"
 #include "k_objects.h" // Obj_AllAncientGearsCollected
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 gamedata_t *gamedata = NULL;
 boolean netUnlocked[MAXUNLOCKABLES];
@@ -3234,6 +3235,11 @@ boolean M_UpdateUnlockablesAndExtraEmblems(boolean loud, boolean doall)
 		// Don't attempt to write/check anything.
 		return false;
 	}
+
+	// WORLDWIDE: the arcade mode has no challenges: its unlocks are the
+	// machine's (k_arcade.c).
+	if (K_ArcadeActive())
+		return false;
 
 	if (!loud)
 	{

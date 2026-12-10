@@ -32,6 +32,7 @@
 #include "stun.h"
 #include "k_color.h"
 #include "command.h"
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 extern "C" {
 extern consvar_t cv_dummyprofilefov, cv_fov[MAXSPLITSCREENPLAYERS];
@@ -262,6 +263,11 @@ void PR_SaveProfiles(void)
 	namespace fs = std::filesystem;
 	using namespace srb2;
 	namespace io = srb2::io;
+
+	// WORLDWIDE: the arcade mode leaves the game's profiles as they are
+	// (k_arcade.c).
+	if (K_ArcadeActive())
+		return;
 
 	if (profilesList[PROFILE_GUEST] == NULL)
 	{

@@ -21,6 +21,7 @@
 #include "../m_cond.h" // Condition Sets
 #include "../k_color.h"
 #include "../z_zone.h"
+#include "../k_arcade.h" // WORLDWIDE: the arcade mode (Arcade Edition)
 
 //#define CHARSELECT_DEVICEDEBUG
 
@@ -456,6 +457,11 @@ static boolean M_HandlePressStart(setup_player_t *p, UINT8 num)
 	if (optionsmenu.profile)
 		return false;	// Don't allow for the possibility of SOMEHOW another player joining in.
 
+	// WORLDWIDE: in the arcade mode, the players were seated at its join
+	// screen; none joins here, none leaves (k_arcade.c).
+	if (K_ArcadeActive())
+		return false;
+
 	// Detect B press first ... this means P1 can actually exit out of the menu.
 	if (M_MenuBackPressed(num))
 	{
@@ -587,7 +593,7 @@ static boolean M_HandleCSelectProfile(setup_player_t *p, UINT8 num)
 		S_StartSound(NULL, sfx_s3k5b);
 		M_SetMenuDelay(num);
 	}
-	else if (M_MenuBackPressed(num))
+	else if (M_MenuBackPressed(num) && !K_ArcadeActive()) // WORLDWIDE: no leaving, in the arcade mode
 	{
 		if (num == setup_numplayers-1)
 		{
@@ -937,7 +943,7 @@ static boolean M_HandleCharacterGrid(setup_player_t *p, UINT8 num)
 
 		M_SetMenuDelay(num);
 	}
-	else if (M_MenuBackPressed(num))
+	else if (M_MenuBackPressed(num) && !K_ArcadeActive()) // WORLDWIDE: no going back, in the arcade mode
 	{
 		// for profiles / gameplay, exit out of the menu instantly,
 		// we don't want to go to the input detection menu.
@@ -1498,6 +1504,92 @@ static void M_MPConfirmCharacterSelection(void)
 	M_ClearMenus(true);
 }
 
+// WORLDWIDE: the arcade mode (k_arcade.c). A player seated at its join
+// screen comes in on their device, as Guest, straight to the characters.
+// (A profile from a USB stick or an SD card will have them go through the
+// profiles first.)
+void M_CharacterSelectSeat(UINT8 num, INT32 device)
+{
+	setup_player_t *p = &setup_player[num];
+	UINT8 i;
+
+	G_SetDeviceForPlayer(num, device);
+	if (num > 0)
+		G_ApplyControlScheme(num, gamecontroldefault);
+
+	p->profilen = PROFILE_GUEST;
+	PR_ApplyProfile(PROFILE_GUEST, num);
+	M_SetupProfileGridPos(p);
+	p->changeselect = 0;
+	p->mdepth = CSSTEP_CHARS;
+	p->delay = MENUDELAYTIME;
+	M_SetMenuDelay(num);
+
+	setup_numplayers = 0;
+	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		if (setup_player[i].mdepth == CSSTEP_NONE)
+			break;
+
+		setup_numplayers = i+1;
+	}
+}
+
+// WORLDWIDE: the arcade's character timer ran out (k_arcade.c). Each
+// player keeps what they have at hand -- the character under their cursor
+// (or the first one there is, on an empty square), its own color unless
+// they had reached the colors, no follower unless they had reached them --
+// and is ready.
+void M_CharacterSelectForceReady(void)
+{
+	UINT8 i;
+
+	for (i = 0; i < setup_numplayers; i++)
+	{
+		setup_player_t *p = &setup_player[i];
+
+		if (p->mdepth >= CSSTEP_READY)
+			continue;
+
+		if (p->clonenum < 0 || p->clonenum >= setup_chargrid[p->gridx][p->gridy].numskins)
+			p->clonenum = 0;
+
+		if (setup_chargrid[p->gridx][p->gridy].numskins == 0)
+		{
+			SINT8 x, y;
+
+			for (y = 0; y < 9; y++)
+			{
+				for (x = 0; x < 9; x++)
+				{
+					if (setup_chargrid[x][y].numskins > 0)
+						break;
+				}
+				if (x < 9)
+					break;
+			}
+
+			if (y == 9)
+				continue; // no character at all: nothing to be ready with
+
+			p->gridx = x;
+			p->gridy = y;
+			p->clonenum = 0;
+		}
+
+		p->skin = setup_chargrid[p->gridx][p->gridy].skinlist[p->clonenum];
+
+		if (p->mdepth < CSSTEP_COLORS)
+			p->color = skins[p->skin]->prefcolor;
+
+		if (p->mdepth < CSSTEP_FOLLOWER)
+			p->followern = -1;
+
+		p->mdepth = CSSTEP_READY;
+		p->delay = 0;
+	}
+}
+
 void M_CharacterSelectTick(void)
 {
 	UINT8 i;
@@ -1579,6 +1671,10 @@ void M_CharacterSelectTick(void)
 
 				CV_StealthSetValue(&cv_splitplayers, setup_numplayers);
 
+				// WORLDWIDE: in the arcade mode, its vote on the mode (k_arcade.c).
+				if (K_ArcadeActive())
+					K_ArcadeCharactersDone();
+				else
 				#if defined (TESTERS)
 					M_MPOptSelectInit(0);
 				#else

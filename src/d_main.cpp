@@ -91,6 +91,7 @@
 #include "k_podium.h"
 #include "k_vote.h"
 #include "k_dubs.h" // K_InitDubDefs (WORLDWIDE.md 8.142)
+#include "k_arcade.h" // the arcade mode (Arcade Edition)
 #include "k_serverstats.h"
 #include "music.h"
 #include "k_dialogue.h"
@@ -335,7 +336,9 @@ void D_ProcessEvents(boolean callresponders)
 		I_lock_mutex(&k_menu_mutex);
 #endif
 		{
-			eaten = M_Responder(ev);
+			// WORLDWIDE: the arcade mode's coin, start and test keys, and its
+			// title, before the menus (k_arcade.c).
+			eaten = (K_ArcadeResponder(ev) || M_Responder(ev));
 		}
 #ifdef HAVE_THREADS
 		I_unlock_mutex(k_menu_mutex);
@@ -765,6 +768,9 @@ static bool D_Display(bool world)
 	I_unlock_mutex(k_menu_mutex);
 #endif
 	// focus lost moved to M_Drawer
+
+	// WORLDWIDE: the arcade's level, credits and timers (k_arcade.c).
+	K_ArcadeDrawer();
 
 	CON_Drawer();
 
@@ -1959,6 +1965,9 @@ void D_SRB2Main(void)
 		strlcpy(gamedatafilename, M_GetNextParm(), sizeof gamedatafilename);
 	}
 	G_LoadGameData();
+
+	// WORLDWIDE: arcade.ini and arcade.dat, and -arcade (k_arcade.c).
+	K_ArcadeInit();
 
 	wipegamestate = gamestate;
 

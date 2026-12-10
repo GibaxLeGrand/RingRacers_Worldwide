@@ -513,13 +513,13 @@ static boolean M_HandlePressStart(setup_player_t *p, UINT8 num)
 				G_ResetAllDeviceResponding();
 				p->delay = MENUDELAYTIME;
 
-				if (!K_ArcadePayJoin())
+				// P1's credit was paid on the title.
+				if (num > 0 && !K_ArcadePayJoin())
 					return false;
 
 				for (j = num + 1; j < MAXSPLITSCREENPLAYERS; j++)
 					G_SetDeviceForPlayer(j, -1);
 
-				CONS_Printf("arcade: P%d joins on device %d\n", num + 1, (int)device);
 				M_CharacterSelectSeat(num, device);
 				menucmd[num].buttonsHeld |= MBT_X;
 				S_StartSound(NULL, sfx_s3k65);

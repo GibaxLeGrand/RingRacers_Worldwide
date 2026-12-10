@@ -1317,8 +1317,10 @@ static void K_ArcadeEnterMenus(menu_t *def)
 	M_UpdateMenuBGImage(true);
 }
 
-// A press on the title: its credit, then the game's character select, its
-// player in on their device, as Guest. The others join there.
+// A press on the title: its credit, then the game's character select. As
+// in the game (G_Responder), a gamepad's press makes it P1's device; P1
+// then joins on the character select by pressing, the game's own way
+// (M_HandlePressStart), their credit already paid. The others join there.
 static void K_ArcadeStartSession(INT32 device)
 {
 	if (!K_ArcadePayJoin())
@@ -1327,24 +1329,10 @@ static void K_ArcadeStartSession(INT32 device)
 	arcade.phase = ARCADE_FLOW;
 	arcade.stage = STAGE_NONE;
 
+	if (device > 0)
+		G_SetDeviceForPlayer(0, device);
+
 	K_ArcadeEnterMenus(&PLAY_CharSelectDef);
-
-	// Started from the keyboard with a gamepad plugged in: P1 takes the
-	// gamepad. In the game, P1 who menus on the keyboard keeps their pad
-	// (ponedevice, M_HandlePressStart), and alone P1 still has the keyboard
-	// with it. Seated on the keyboard alone, P1's own pad joined as P2 at
-	// its first press (Gibax, second test).
-	{
-		const INT32 pressed = device;
-
-		if (device == KEYBOARD_MOUSE_DEVICE && G_GetNumAvailableGamepads() > 0)
-			device = G_GetAvailableGamepadDevice(0);
-
-		CONS_Printf("arcade: P1 on device %d (the press came from device %d)\n",
-			(int)device, (int)pressed);
-	}
-
-	M_CharacterSelectSeat(0, device);
 }
 
 //

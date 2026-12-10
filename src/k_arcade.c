@@ -77,9 +77,10 @@ static const char arcade_default_ini[] =
 	"code = " ARCADE_DEFAULT_CODE "\n";
 
 // What the machine owns at State 0 (spec, 5.3), by the game's names, when
-// arcade.dat says nothing. The ones the game never locks need not be here.
+// arcade.dat says nothing. The 2.4 data locks neither these nine characters
+// nor the State 0 colors; it locks every cup, the first three included.
 #define ARCADE_DEFAULT_SKINS "sonic, tails, knuckles, eggman, amy, fang, motobug, mighty, metalsonic"
-#define ARCADE_DEFAULT_CUPS "ring, sneaker, spring"
+#define ARCADE_DEFAULT_CUPS "rr_ring, rr_sneaker, rr_spring"
 
 typedef struct
 {

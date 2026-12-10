@@ -862,7 +862,15 @@ static const menuitem_t arcade_battle =
 	{IT_STRING | IT_CALL, "Battle", "Last kart standing!",
 		"MENUI011", {.routine = M_LevelSelectInit}, 0, GT_BATTLE};
 
-static menuitem_t ARCADE_ModeMenu[ARCADE_MAXMODES];
+// The game's drawer (M_DrawKartGamemodeMenu) keeps the last item for Back,
+// alone at the bottom right; the arcade has no Back, so an empty item
+// closes the list and the modes follow one another (the first test drew
+// Match Race down there, away from Time Trial).
+static const menuitem_t arcade_modeend =
+	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0};
+
+static menuitem_t ARCADE_ModeMenu[ARCADE_MAXMODES + 1];
+static UINT8 arcade_nummodes;
 
 static menu_t ARCADE_ModeDef = {
 	0, // set when it opens
@@ -900,6 +908,9 @@ static void K_ArcadeOpenModeVote(void)
 		ARCADE_ModeMenu[n++] = arcade_battle;
 	}
 
+	arcade_nummodes = n;
+	ARCADE_ModeMenu[n++] = arcade_modeend;
+
 	ARCADE_ModeDef.numitems = n;
 	ARCADE_ModeDef.lastOn = 0;
 	memset(arcade.modepos, 0, sizeof arcade.modepos);
@@ -923,7 +934,7 @@ static void K_ArcadeModeResolve(void)
 	UINT8 votes[ARCADE_MAXMODES] = {0};
 	UINT8 ties[ARCADE_MAXMODES];
 	UINT8 best = 0, numties = 0, winner, i;
-	const UINT8 n = (UINT8)ARCADE_ModeDef.numitems;
+	const UINT8 n = arcade_nummodes;
 
 	if (n == 0)
 		return;
@@ -955,7 +966,7 @@ static void K_ArcadeModeResolve(void)
 
 static boolean K_ArcadeModeInput(INT32 ch)
 {
-	const UINT8 n = (UINT8)ARCADE_ModeDef.numitems;
+	const UINT8 n = arcade_nummodes;
 	boolean allvoted = true;
 	UINT8 i;
 
@@ -997,7 +1008,7 @@ static boolean K_ArcadeModeInput(INT32 ch)
 
 static void K_ArcadeDrawModeVote(void)
 {
-	const UINT8 n = (UINT8)ARCADE_ModeDef.numitems;
+	const UINT8 n = arcade_nummodes;
 	UINT8 i;
 
 	M_DrawKartGamemodeMenu();

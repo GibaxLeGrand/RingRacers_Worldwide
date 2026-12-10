@@ -116,6 +116,14 @@ void K_ArcadeRoundEnd(void);
     place and its emerald earn their XP. */
 void K_ArcadeGrandPrixEnd(void);
 
+/** K_KartPlayerAfterThink: the arcade's race timer (spec, 3), 99 for each
+    person racing, one of its seconds every 1.2 real seconds, 99 again at
+    each lap, Time Over at 0. Races of the session only, never a demo. */
+void K_ArcadeRaceTimerThink(player_t *player);
+
+/** The race timer's seconds for the HUD, or -1 when it has none. */
+INT32 K_ArcadeRaceTimerSeconds(const player_t *player);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

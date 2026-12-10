@@ -34,6 +34,7 @@
 #include "m_misc.h" // M_SaveConfig
 #include "m_random.h"
 #include "music.h"
+#include "p_local.h" // P_DoTimeOver
 #include "r_draw.h" // R_GetTranslationColormap
 #include "r_skins.h"
 #include "s_sound.h"
@@ -1088,6 +1089,69 @@ static void K_ArcadeUptime(void)
 		CONS_Printf("arcade: an hour on, +%u XP\n", (unsigned)ARCADE_XP_HOUR);
 		K_ArcadeAddXP(ARCADE_XP_HOUR);
 	}
+}
+
+//
+// The race's timer (spec, 3): 99 for each player, one of its seconds every
+// 1.2 real seconds, back to 99 at each lap, Time Over at 0.
+//
+
+#define ARCADE_TIMERSECOND (TICRATE * 6 / 5) // 42 tics
+#define ARCADE_TIMERFULL (99 * ARCADE_TIMERSECOND)
+
+static tic_t arcade_racetimer[MAXPLAYERS];
+static UINT8 arcade_racelaps[MAXPLAYERS];
+
+// Races only (not Battle, not the bonus or Sealed Star rounds, not Time
+// Trial, which keeps the game's own clock), people only (a bot has no
+// credit), and never in a demo: a demo recorded without the timer would
+// play differently with it.
+static boolean K_ArcadeTimerRuns(const player_t *player)
+{
+	return (K_ArcadeInSession() && gamestate == GS_LEVEL && gametype == GT_RACE
+		&& !modeattacking && !player->bot && !player->spectator);
+}
+
+void K_ArcadeRaceTimerThink(player_t *player)
+{
+	const size_t n = (size_t)(player - players);
+
+	if (n >= MAXPLAYERS || !K_ArcadeTimerRuns(player))
+		return;
+
+	// Full before the start, and again each time a lap is counted.
+	if (leveltime < starttime || player->laps != arcade_racelaps[n])
+	{
+		arcade_racetimer[n] = ARCADE_TIMERFULL;
+		arcade_racelaps[n] = player->laps;
+		return;
+	}
+
+	if (player->exiting || (player->pflags & PF_NOCONTEST))
+		return;
+
+	if (arcade_racetimer[n] > 0)
+		arcade_racetimer[n]--;
+
+	if (arcade_racetimer[n] == 0)
+	{
+		CONS_Printf("arcade: time over for player %u\n", (unsigned)(n + 1));
+		P_DoTimeOver(player);
+	}
+}
+
+INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
+{
+	const size_t n = (size_t)(player - players);
+
+	if (player == NULL || n >= MAXPLAYERS || !K_ArcadeTimerRuns(player)
+		|| player->exiting || (player->pflags & PF_NOCONTEST))
+		return -1;
+
+	if (leveltime < starttime)
+		return 99;
+
+	return (INT32)((arcade_racetimer[n] + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND);
 }
 
 //

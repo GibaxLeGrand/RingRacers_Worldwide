@@ -55,6 +55,7 @@
 #include "k_dialogue.h"
 #include "f_finale.h"
 #include "m_easing.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeRaceTimerSeconds
 #include "v_draw.hpp"
 
 //{ 	Patch Definitions
@@ -7637,6 +7638,32 @@ static void K_drawTrickCool(void)
 	}
 }
 
+// WORLDWIDE: the arcade mode's race timer (k_arcade.c), at the top middle
+// of each player's view, placed like FREE PLAY below: the views' halves or
+// quarters, V_SPLITSCREEN moving them. Red from 10 down.
+static void K_drawArcadeRaceTimer(void)
+{
+	const INT32 secs = K_ArcadeRaceTimerSeconds(stplyr);
+
+	if (secs < 0)
+		return;
+
+	const INT32 splits = K_HudSplits();
+	const INT32 x = (splits > 1) ? BASEVIDWIDTH/4 : BASEVIDWIDTH/2;
+	const char *text = va("%d", (int)secs);
+
+	if (splits == 0)
+	{
+		const UINT8 *colormap = (secs <= 10)
+			? R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_RED, GTC_CACHE) : NULL;
+		V_DrawCenteredGamemodeString(x, 4, V_SNAPTOTOP|V_HUDTRANS, colormap, text);
+	}
+	else
+	{
+		V_DrawCenteredMenuString(x, 2, V_SPLITSCREEN|V_HUDTRANS|((secs <= 10) ? V_REDMAP : 0), text);
+	}
+}
+
 void K_drawKartFreePlay(void)
 {
 	if (!LUA_HudEnabled(hud_freeplay))
@@ -8747,6 +8774,9 @@ void K_drawKartHUD(void)
 
 	// Draw FREE PLAY.
 	K_drawKartFreePlay();
+
+	// WORLDWIDE: the arcade mode's race timer.
+	K_drawArcadeRaceTimer();
 
 	if ((netgame || cv_mindelay.value) && K_HudSplits() && Playing())
 	{

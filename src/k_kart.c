@@ -65,6 +65,7 @@
 #include "music.h"
 #include "m_easing.h"
 #include "k_endcam.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeRaceTimerThink
 
 // SOME IMPORTANT VARIABLES DEFINED IN DOOMDEF.H:
 // gamespeed is cc (0 for easy, 1 for normal, 2 for hard)
@@ -12041,6 +12042,10 @@ finalise:
 
 void K_KartPlayerAfterThink(player_t *player)
 {
+	// WORLDWIDE: the arcade mode's race timer (k_arcade.c), after the
+	// player has moved, so that a lap just counted gives 99 again.
+	K_ArcadeRaceTimerThink(player);
+
 	K_KartResetPlayerColor(player);
 
 	K_UpdateStumbleIndicator(player);

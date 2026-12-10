@@ -1952,6 +1952,15 @@ void CL_UpdateServerList (void)
 		SendAskInfo(BROADCASTADDR);
 }
 
+// WORLDWIDE: the arcade's LAN search (k_arcade.c) also asks one address
+// itself, the way the broadcast above asks them all: a broadcast does not
+// always reach a game on the same machine (two cabinets on one PC).
+void CL_AskServerInfo(INT32 node)
+{
+	if (netgame && node > 0 && node != BROADCASTADDR)
+		SendAskInfo(node);
+}
+
 static void M_ConfirmConnect(INT32 choice)
 {
 	if (choice == MA_YES)

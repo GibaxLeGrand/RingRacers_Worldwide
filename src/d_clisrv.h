@@ -808,6 +808,7 @@ void CL_ClearPlayer(INT32 playernum);
 void CL_RemovePlayer(INT32 playernum, kickreason_t reason);
 void CL_QueryServerList(msg_server_t *list);
 void CL_UpdateServerList(void);
+void CL_AskServerInfo(INT32 node); // WORLDWIDE: the arcade's LAN search (k_arcade.c)
 void CL_TimeoutServerList(void);
 // Is there a game running
 boolean Playing(void);

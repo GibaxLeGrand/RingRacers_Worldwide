@@ -22,6 +22,8 @@
 #include "g_input.h"
 #include "g_state.h"
 #include "hu_stuff.h" // chat_on
+#include "d_net.h" // D_CloseConnection
+#include "i_net.h" // I_NetMakeNode
 #include "i_system.h"
 #include "i_time.h" // I_GetTime
 #include "k_follower.h"
@@ -177,6 +179,13 @@ static struct
 
 	// What the last level-up gave, shown on the title.
 	char news[192];
+
+	// The LAN (spec, 2): this cabinet hosts the session's netgame, nobody
+	// having been found on the LAN; the search's next ask; the node of
+	// this machine's own address, asked as well as the broadcast.
+	boolean lanhost, lanjoining;
+	tic_t lanask;
+	INT32 lannode;
 
 	// A press of Start or Test on the title or during an attract demo, acted
 	// on by the title's ticker.
@@ -1108,8 +1117,10 @@ static UINT8 arcade_racelaps[MAXPLAYERS];
 // play differently with it.
 static boolean K_ArcadeTimerRuns(const player_t *player)
 {
+	// Not in a netgame: the timer is this machine's, in no net save, and a
+	// time over on one machine only would split the game (LAN prototype).
 	return (K_ArcadeInSession() && gamestate == GS_LEVEL && gametype == GT_RACE
-		&& !modeattacking && !player->bot && !player->spectator);
+		&& !modeattacking && !netgame && !player->bot && !player->spectator);
 }
 
 void K_ArcadeRaceTimerThink(player_t *player)
@@ -1328,6 +1339,9 @@ static void K_ArcadeStartSession(INT32 device)
 
 	arcade.phase = ARCADE_FLOW;
 	arcade.stage = STAGE_NONE;
+	arcade.lanhost = arcade.lanjoining = false;
+	arcade.lanask = 0;
+	arcade.lannode = -1;
 
 	if (device > 0)
 		G_SetDeviceForPlayer(0, device);
@@ -1458,6 +1472,13 @@ static void K_ArcadeModeResolve(void)
 	K_ArcadeSetRules();
 	itemOn = winner;
 	ARCADE_ModeMenu[winner].itemaction.routine(0);
+
+	// The LAN's host: Match Race and Battle are its netgame, as the game's
+	// Host Game starts one (M_MPSetupNetgameMapSelect): the other cabinets
+	// find it on the LAN and join. The level select's own init has just
+	// set it back to an offline game.
+	if (arcade.lanhost && ARCADE_ModeMenu[winner].mvar1 == 0)
+		levellist.netgame = true;
 }
 
 static boolean K_ArcadeModeInput(INT32 ch)
@@ -1555,6 +1576,61 @@ static menu_t ARCADE_LanDef = {
 	NULL,
 	K_ArcadeLanInput
 };
+
+// The LAN search, the game's own (CL_UpdateServerList: a broadcast, as its
+// server browser's LAN search), every two seconds until a game is found;
+// this machine's own address is asked as well, for two cabinets on one PC.
+static void K_ArcadeLanSearch(void)
+{
+	// Found, or joining: a new search would clear the list, and close the
+	// node of the game being joined (SL_ClearServerList).
+	if (serverlistcount > 0 || arcade.lanjoining)
+		return;
+
+	if (arcade.lanask > 0)
+	{
+		arcade.lanask--;
+		return;
+	}
+
+	arcade.lanask = 2*TICRATE;
+
+	CL_UpdateServerList();
+
+	if (netgame && arcade.lannode < 0)
+		arcade.lannode = I_NetMakeNode("127.0.0.1");
+
+	if (arcade.lannode > 0)
+		CL_AskServerInfo(arcade.lannode);
+}
+
+// The wait is over. A game found on the LAN: this cabinet's players join it,
+// as the game's server browser joins one (connect node), and its host's
+// screens are theirs from then on. Nobody found: the search is closed, and
+// this cabinet hosts: its vote on the mode, then its game, open to the LAN.
+static void K_ArcadeLanDecide(void)
+{
+	if (arcade.lanjoining)
+		return;
+
+	if (serverlistcount > 0)
+	{
+		arcade.lanjoining = true;
+		CONS_Printf("arcade: LAN: joining %s\n", serverlist[0].info.servername);
+		arcade.stage = STAGE_NONE;
+		COM_BufAddText(va("connect node %d\n", (int)serverlist[0].node));
+		M_PleaseWait();
+		return;
+	}
+
+	if (netgame && !Playing())
+		D_CloseConnection();
+
+	arcade.lannode = -1;
+	arcade.lanhost = true;
+	CONS_Printf("arcade: LAN: nobody found, this cabinet hosts\n");
+	K_ArcadeOpenModeVote();
+}
 
 // Start, or a confirm, from a player at this cabinet: no more waiting. Not
 // in the screen's first second, so that the presses that ended the
@@ -1657,14 +1733,25 @@ static void K_ArcadeDrawLanWait(void)
 			(sk >= 0 && sk < numskins) ? skins[sk]->realname : "?");
 	}
 
-	// The call itself (spec, 2) is the next piece: the cabinets found, each
-	// one's players, up to MAXPLAYERS in all.
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 32, V_GRAYMAP,
-		va("PLAYERS: %u / %u", (unsigned)setup_numplayers, (unsigned)MAXPLAYERS));
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 22, V_GRAYMAP, "LAN: NOT WIRED YET");
+	// The LAN: the game found, or the search.
+	if (serverlistcount > 0)
+	{
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 32, V_GREENMAP,
+			va("CABINET FOUND: %.20s", serverlist[0].info.servername));
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 22, V_GRAYMAP,
+			va("ITS GAME: %u / %u PLAYERS", (unsigned)serverlist[0].info.numberofplayer,
+				(unsigned)serverlist[0].info.maxplayer));
+	}
+	else
+	{
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 32, V_GRAYMAP, "SEARCHING THE LAN...");
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 22, V_GRAYMAP,
+			"NOBODY YET: THIS CABINET WILL HOST");
+	}
 
 	if (K_ArcadeBlinkOn())
-		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_YELLOWMAP, "PRESS START TO GO");
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_YELLOWMAP,
+			(serverlistcount > 0) ? "PRESS START TO JOIN" : "PRESS START TO GO");
 }
 
 static void K_ArcadeOpenLanWait(void)
@@ -1756,7 +1843,11 @@ void K_ArcadeMenuTicker(void)
 	{
 		arcade.stage = stage;
 		arcade.stageleft = K_ArcadeStageTime(stage);
+		arcade.lanask = 0;
 	}
+
+	if (stage == STAGE_LAN)
+		K_ArcadeLanSearch();
 
 	if (arcade.stageleft > 0)
 	{
@@ -1773,7 +1864,7 @@ void K_ArcadeMenuTicker(void)
 
 		case STAGE_LAN:
 			// Once; again a second later if the screen is still there.
-			K_ArcadeOpenModeVote();
+			K_ArcadeLanDecide();
 			arcade.stageleft = TICRATE;
 			break;
 

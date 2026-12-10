@@ -48,6 +48,7 @@
 #include "k_menu.h"
 #include "k_grandprix.h"
 #include "k_rank.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeGrandPrixEnd
 
 #include "v_draw.hpp"
 
@@ -1314,6 +1315,13 @@ void K_FinishCeremony(void)
 	if (K_PodiumSequence() == false)
 	{
 		return;
+	}
+
+	// WORLDWIDE: the arcade mode's XP for the Grand Prix, once (ACS can call
+	// this too).
+	if (g_podiumData.ranking == false)
+	{
+		K_ArcadeGrandPrixEnd();
 	}
 
 	g_podiumData.ranking = true;

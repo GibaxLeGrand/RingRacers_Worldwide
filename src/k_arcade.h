@@ -106,6 +106,16 @@ void K_ArcadeDrawer(void);
     last level). */
 void K_ArcadeLevelForXP(UINT32 xp, UINT8 *level, UINT8 *state, UINT32 *into, UINT32 *cost);
 
+/** Y_StartIntermission: a round of the session is over. Each of the
+    cabinet's players who finished earns the machine its XP (spec, 5.2), a
+    follower is drawn (one the machine has multiplies the race's XP), and
+    each level reached draws its prizes. Nothing in a demo. */
+void K_ArcadeRoundEnd(void);
+
+/** K_FinishCeremony: a Grand Prix of the session is over, its podium's
+    place and its emerald earn their XP. */
+void K_ArcadeGrandPrixEnd(void);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

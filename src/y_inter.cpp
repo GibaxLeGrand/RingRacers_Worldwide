@@ -56,6 +56,7 @@
 #include "k_serverstats.h" // SV_BumpMatchStats
 #include "m_easing.h"
 #include "music.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeRoundEnd
 
 #include "v_draw.hpp"
 
@@ -2576,6 +2577,10 @@ void Y_StartIntermission(void)
 			continue;
 		nump++;
 	}
+
+	// WORLDWIDE: the arcade mode's XP for the round, while the players still
+	// hold where they finished.
+	K_ArcadeRoundEnd();
 
 	intertic = -1;
 

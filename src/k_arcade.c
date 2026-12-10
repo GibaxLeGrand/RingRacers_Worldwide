@@ -25,6 +25,7 @@
 #include "i_system.h"
 #include "i_time.h" // I_GetTime
 #include "k_follower.h"
+#include "k_grandprix.h" // grandprixinfo
 #include "k_menu.h"
 #include "k_profiles.h"
 #include "keys.h"
@@ -172,6 +173,9 @@ static struct
 
 	// The service screen.
 	UINT8 serviceitem;
+
+	// What the last level-up gave, shown on the title.
+	char news[192];
 
 	// A press of Start or Test on the title or during an attract demo, acted
 	// on by the title's ticker.
@@ -697,6 +701,396 @@ static void K_ArcadeApplyUnlocks(void)
 }
 
 //
+// The machine's progression (spec, 5)
+//
+
+// Each State's pool (spec, 5.3), by the game's names; State 6 is "the
+// rest", whatever the machine does not own yet. The spec's State 2 names a
+// "Cuckloid", which the game does not have (its Cluckoid is listed too), so
+// State 2 holds 15 prizes for 16 levels and State 6 the game's 11 others.
+static const char *const arcade_poolskins[NUMARCADESTATES] = {
+	"ray, espio, charmy, redz, heavy, bomb, flicky, bark, bean, honey",
+	"shadow, blaze, silver, battlekukku, caterkiller, cluckoid, rouge, cream, chao, big",
+	"arle, ecco, aiai, jackfrost, headdy, zipp, tailsdoll, metalknuckles, vectorman, sakura, nights",
+	"chuchu, jet, whisper, surge, tikal, chaos",
+	"rappy, pulseman, billyh, gum, orta, gutbuster, maria",
+	NULL,
+};
+
+static const char *const arcade_poolcups[NUMARCADESTATES] = {
+	"rr_barrier, rr_invincible, rr_emerald",
+	"rr_extra, rr_s.p.b., rr_rocket, rr_aqua, rr_lightning",
+	"rr_flame, rr_super, rr_egg",
+	"rr_goggles, rr_timer, rr_grow, rr_chao",
+	"rr_wing, rr_mega, rr_phantom, rr_flash, rr_swap, rr_shrink",
+	NULL,
+};
+
+#define ARCADE_KIND(list) (1u << (list))
+
+// The race's XP (spec, 5.2).
+#define ARCADE_XP_FINISH 10
+#define ARCADE_XP_TOPHALF 25
+#define ARCADE_XP_WIN 50
+#define ARCADE_XP_VERSUSWIN 200 // a Match Race won against another person
+#define ARCADE_XP_LUCK 1000
+#define ARCADE_LUCK_ODDS 100 // Machine Luck: 1 race in 100 (the spec gives no odds)
+#define ARCADE_XP_GP3 100
+#define ARCADE_XP_GP2 250
+#define ARCADE_XP_GP1 500
+#define ARCADE_XP_EMERALD 1000
+#define ARCADE_XP_HOUR 100
+
+// The game's grades are E to S where the spec has D to A: E gives nothing,
+// S as much as A (to be confirmed).
+static const UINT8 arcade_gradexp[] = {0, 5, 25, 50, 100, 100}; // E D C B A S
+
+// The machine's list an unlockable belongs to, and its name there; NUMOWNED
+// if it is none of the machine's.
+static arcadeowned_t K_ArcadeListOf(unlockable_t *unlock, const char **name)
+{
+	switch (unlock->type)
+	{
+		case SECRET_SKIN:
+		{
+			const INT32 s = M_UnlockableSkinNum(unlock);
+			if (s < 0 || s >= numskins)
+				break;
+			*name = skins[s]->name;
+			return OWN_SKINS;
+		}
+
+		case SECRET_FOLLOWER:
+		{
+			const INT32 fol = M_UnlockableFollowerNum(unlock);
+			if (fol < 0 || fol >= numfollowers)
+				break;
+			*name = followers[fol].name;
+			return OWN_FOLLOWERS;
+		}
+
+		case SECRET_COLOR:
+		{
+			const INT32 c = M_UnlockableColorNum(unlock);
+			if (c <= SKINCOLOR_NONE || c >= numskincolors)
+				break;
+			*name = skincolors[c].name;
+			return OWN_COLORS;
+		}
+
+		case SECRET_CUP:
+		{
+			cupheader_t *cup = M_UnlockableCup(unlock);
+			if (cup == NULL)
+				break;
+			*name = cup->name;
+			return OWN_CUPS;
+		}
+
+		case SECRET_MAP:
+		{
+			const UINT16 m = M_UnlockableMapNum(unlock);
+			if (m >= nummapheaders || mapheaderinfo[m] == NULL)
+				break;
+			*name = mapheaderinfo[m]->lumpname;
+			return OWN_MAPS;
+		}
+
+		default:
+			break;
+	}
+
+	return NUMOWNED;
+}
+
+// How a prize reads on the title.
+static const char *K_ArcadeShownName(unlockable_t *unlock)
+{
+	switch (unlock->type)
+	{
+		case SECRET_SKIN:
+			return skins[M_UnlockableSkinNum(unlock)]->realname;
+		case SECRET_CUP:
+			return M_UnlockableCup(unlock)->realname;
+		default:
+		{
+			const char *name = "?";
+			K_ArcadeListOf(unlock, &name);
+			return name;
+		}
+	}
+}
+
+static UINT16 arcade_candidates[MAXUNLOCKABLES];
+
+// The game's unlockables of some kinds, by index into arcade_candidates:
+// the ones the machine does not own (or all of them, with owned), and for
+// a State from 1 to 6, only the characters and cups of its pool.
+static UINT16 K_ArcadeGather(UINT32 kinds, UINT8 state, boolean owned)
+{
+	UINT16 i, n = 0;
+
+	for (i = 0; i < MAXUNLOCKABLES; i++)
+	{
+		const char *name = NULL;
+		const arcadeowned_t list = K_ArcadeListOf(&unlockables[i], &name);
+		const char *pool = NULL;
+
+		if (list == NUMOWNED || !(kinds & ARCADE_KIND(list)) || name == NULL)
+			continue;
+
+		if (!owned && K_ArcadeOwns(list, name))
+			continue;
+
+		if (state >= 1 && state <= NUMARCADESTATES)
+		{
+			if (list == OWN_SKINS)
+				pool = arcade_poolskins[state - 1];
+			else if (list == OWN_CUPS)
+				pool = arcade_poolcups[state - 1];
+
+			if (pool != NULL && !K_ArcadeInList(pool, name))
+				continue;
+		}
+
+		arcade_candidates[n++] = i;
+	}
+
+	return n;
+}
+
+// Adds a prize to the machine's lists, and its name to the news.
+static void K_ArcadeGrant(UINT16 u, char *news, size_t newssize)
+{
+	const char *name = NULL;
+	const arcadeowned_t list = K_ArcadeListOf(&unlockables[u], &name);
+	char *owned;
+
+	if (list == NUMOWNED || name == NULL || K_ArcadeOwns(list, name))
+		return;
+
+	owned = arcade.owned[list];
+	if (strlen(owned) + strlen(name) + 3 >= ARCADE_OWNEDLEN)
+	{
+		CONS_Alert(CONS_WARNING, "arcade: the list of %s is full, %s not added\n",
+			arcade_ownednames[list], name);
+		return;
+	}
+
+	if (owned[0] != '\0')
+		strlcat(owned, ", ", ARCADE_OWNEDLEN);
+	strlcat(owned, name, ARCADE_OWNEDLEN);
+	K_ArcadeLower(owned);
+
+	if (news != NULL)
+	{
+		if (news[0] != '\0')
+			strlcat(news, ", ", newssize);
+		strlcat(news, K_ArcadeShownName(&unlockables[u]), newssize);
+	}
+}
+
+// One prize drawn among n candidates.
+static void K_ArcadeGrantOne(UINT16 n, char *news, size_t newssize)
+{
+	if (n > 0)
+		K_ArcadeGrant(arcade_candidates[M_RandomKey(n)], news, newssize);
+}
+
+// Each level reached (spec, 5.1): one character or cup from the State's
+// pool -- from the next States' if it is empty, in their order -- and one
+// color. Level 83 gives all that is left, the secret maps with it.
+static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
+{
+	char news[sizeof arcade.news];
+	UINT8 lvl;
+
+	news[0] = '\0';
+
+	for (lvl = from + 1; lvl <= to; lvl++)
+	{
+		if (lvl >= ARCADE_MAXLEVEL)
+		{
+			const UINT16 n = K_ArcadeGather(ARCADE_KIND(OWN_SKINS) | ARCADE_KIND(OWN_CUPS)
+				| ARCADE_KIND(OWN_COLORS) | ARCADE_KIND(OWN_MAPS), 0, false);
+			UINT16 i;
+
+			for (i = 0; i < n; i++)
+				K_ArcadeGrant(arcade_candidates[i], NULL, 0);
+			strlcpy(news, "EVERYTHING", sizeof news);
+			break;
+		}
+
+		{
+			UINT8 s = K_ArcadeStateOfLevel(lvl);
+			UINT16 n = 0;
+
+			for (; s <= NUMARCADESTATES && n == 0; s++)
+				n = K_ArcadeGather(ARCADE_KIND(OWN_SKINS) | ARCADE_KIND(OWN_CUPS), s, false);
+
+			K_ArcadeGrantOne(n, news, sizeof news);
+			K_ArcadeGrantOne(K_ArcadeGather(ARCADE_KIND(OWN_COLORS), 0, false), news, sizeof news);
+		}
+	}
+
+	snprintf(arcade.news, sizeof arcade.news, "LVL %u!  %s", (unsigned)to, news);
+	CONS_Printf("arcade: level %u reached (from %u): %s\n", (unsigned)to, (unsigned)from, news);
+	S_StartSound(NULL, sfx_kc42);
+
+	K_ArcadeApplyUnlocks();
+}
+
+static void K_ArcadeAddXP(UINT32 amount)
+{
+	UINT8 before, after, state;
+	UINT32 into, cost;
+
+	if (amount == 0)
+		return;
+
+	K_ArcadeLevelForXP(arcade.xp, &before, &state, &into, &cost);
+	arcade.xp = (arcade.xp > UINT32_MAX - amount) ? UINT32_MAX : arcade.xp + amount;
+	K_ArcadeLevelForXP(arcade.xp, &after, &state, &into, &cost);
+
+	if (after > before)
+		K_ArcadeLevelUp(before, after);
+
+	K_ArcadeSaveDat();
+}
+
+// Whether a game of the session is being played: not a demo, not the title.
+static boolean K_ArcadeInSession(void)
+{
+	return (arcade.active && arcade.phase == ARCADE_FLOW && !demo.playback);
+}
+
+void K_ArcadeRoundEnd(void)
+{
+	UINT32 xp = 0;
+	UINT8 i, racers = 0, people = 0, finished = 0;
+
+	if (!K_ArcadeInSession())
+		return;
+
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		if (!playeringame[i] || players[i].spectator)
+			continue;
+		racers++;
+		if (!players[i].bot)
+			people++;
+	}
+
+	// Each of this cabinet's players who saw the race through.
+	for (i = 0; i <= splitscreen; i++)
+	{
+		const UINT8 pnum = g_localplayers[i];
+		player_t *p = &players[pnum];
+
+		if (!playeringame[pnum] || p->spectator || !p->exiting || (p->pflags & PF_NOCONTEST))
+			continue;
+
+		finished++;
+		xp += ARCADE_XP_FINISH;
+
+		if (p->position <= (racers + 1) / 2)
+			xp += ARCADE_XP_TOPHALF;
+
+		if (p->position == 1)
+		{
+			xp += ARCADE_XP_WIN;
+			if (people >= 2 && !grandprixinfo.gp && !modeattacking)
+				xp += ARCADE_XP_VERSUSWIN;
+		}
+
+		if (grandprixinfo.gp && p->tally.rank >= GRADE_E && p->tally.rank <= GRADE_S)
+			xp += arcade_gradexp[p->tally.rank];
+	}
+
+	if (finished == 0)
+		return;
+
+	if (M_RandomKey(ARCADE_LUCK_ODDS) == 0)
+	{
+		xp += ARCADE_XP_LUCK;
+		CONS_Printf("arcade: Machine Luck!\n");
+	}
+
+	// A finished race draws a follower; one the machine already has
+	// multiplies the race's XP by 1.1 to 1.5 (the gacha, spec 5.2).
+	{
+		const UINT16 n = K_ArcadeGather(ARCADE_KIND(OWN_FOLLOWERS), 0, true);
+
+		if (n > 0)
+		{
+			const UINT16 u = arcade_candidates[M_RandomKey(n)];
+			const char *name = NULL;
+
+			K_ArcadeListOf(&unlockables[u], &name);
+
+			if (name != NULL && K_ArcadeOwns(OWN_FOLLOWERS, name))
+			{
+				const UINT32 tenths = 11 + (UINT32)M_RandomKey(5);
+				CONS_Printf("arcade: follower %s again: XP x%u.%u\n", name,
+					(unsigned)(tenths / 10), (unsigned)(tenths % 10));
+				xp = (xp * tenths) / 10;
+			}
+			else if (name != NULL)
+			{
+				CONS_Printf("arcade: new follower %s\n", name);
+				K_ArcadeGrant(u, NULL, 0);
+				K_ArcadeApplyUnlocks();
+			}
+		}
+	}
+
+	CONS_Printf("arcade: +%u XP for the race (%u of this cabinet's players finished)\n",
+		(unsigned)xp, (unsigned)finished);
+	K_ArcadeAddXP(xp);
+}
+
+void K_ArcadeGrandPrixEnd(void)
+{
+	UINT32 xp = 0;
+
+	if (!K_ArcadeInSession() || !grandprixinfo.gp)
+		return;
+
+	switch (grandprixinfo.rank.position)
+	{
+		case 1: xp = ARCADE_XP_GP1; break;
+		case 2: xp = ARCADE_XP_GP2; break;
+		case 3: xp = ARCADE_XP_GP3; break;
+		default: break;
+	}
+
+	if (grandprixinfo.rank.specialWon)
+		xp += ARCADE_XP_EMERALD;
+
+	CONS_Printf("arcade: +%u XP for the Grand Prix (place %u%s)\n", (unsigned)xp,
+		(unsigned)grandprixinfo.rank.position, grandprixinfo.rank.specialWon ? ", the emerald" : "");
+	K_ArcadeAddXP(xp);
+}
+
+// +100 XP an hour the machine is on (spec, 5.2), counted on the real clock.
+static void K_ArcadeUptime(void)
+{
+	static tic_t last = 0, acc = 0;
+	const tic_t now = I_GetTime();
+
+	if (last != 0 && now > last)
+		acc += now - last;
+	last = now;
+
+	if (acc >= 3600*TICRATE)
+	{
+		acc -= 3600*TICRATE;
+		CONS_Printf("arcade: an hour on, +%u XP\n", (unsigned)ARCADE_XP_HOUR);
+		K_ArcadeAddXP(ARCADE_XP_HOUR);
+	}
+}
+
+//
 // The mode
 //
 
@@ -787,8 +1181,7 @@ static void K_ArcadeCoin(void)
 			arcade.credits++;
 	}
 
-	arcade.xp += ARCADE_XP_COIN;
-	K_ArcadeSaveDat();
+	K_ArcadeAddXP(ARCADE_XP_COIN); // a coin can reach a level too
 }
 
 static boolean K_ArcadeCanPay(void)
@@ -1580,6 +1973,10 @@ static void K_ArcadeDrawLevel(void)
 
 	V_DrawThinString(8, 42, f,
 		(cost > 0) ? va("%u / %u XP", (unsigned)into, (unsigned)cost) : "MAX");
+
+	// What the last level gave.
+	if (arcade.news[0] != '\0')
+		V_DrawThinString(8, 54, f|V_GREENMAP, arcade.news);
 }
 
 static void K_ArcadeDrawCredits(void)
@@ -1663,6 +2060,9 @@ void K_ArcadeDrawer(void)
 
 	if (!arcade.active)
 		return;
+
+	// Every frame, whatever is on: the hours the machine is on.
+	K_ArcadeUptime();
 
 	// The session's screens: their timer, top right.
 	if (menuactive)

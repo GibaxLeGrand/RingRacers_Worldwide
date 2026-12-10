@@ -80,10 +80,22 @@ static const char arcade_default_ini[] =
 	"# arcade mode on. Its service screen (a test key) quits the game.\n"
 	"code = " ARCADE_DEFAULT_CODE "\n";
 
-// What the machine owns at State 0 (spec, 5.3), by the game's names, when
-// arcade.dat says nothing. The 2.4 data locks neither these nine characters
-// nor the State 0 colors; it locks every cup, the first three included.
+// What the machine owns at State 0 (spec, 5.3), by the game's names. It is
+// always owned, whatever arcade.dat says: arcade.dat lists what the levels
+// won on top. The 2.4 data does not lock these nine characters, but it
+// locks every cup, the first three included, and **every one of the 100
+// colors** (a spray can each, unlocks.pk3:soc/UNLOCKS_0500_COLORS): with no
+// list of colors, the first test had Default alone.
+//
+// The colors: Default (the character's own, never locked) and the spec's
+// ten -- Blue, Red, Yellow, Orange, Green, Black, White, Brown, Purple,
+// Pink -- then its "5 base colors", which it does not name: Violet, the
+// one of the game's own nine base colors (the spray cans marked True) the
+// spec leaves out, and Cyan, Grey, Gold and Lime (chosen here, for Gibax
+// to confirm).
 #define ARCADE_DEFAULT_SKINS "sonic, tails, knuckles, eggman, amy, fang, motobug, mighty, metalsonic"
+#define ARCADE_DEFAULT_COLORS "blue, red, yellow, orange, green, black, white, brown, purple, pink, " \
+	"violet, cyan, grey, gold, lime"
 #define ARCADE_DEFAULT_CUPS "rr_ring, rr_sneaker, rr_spring"
 
 typedef struct
@@ -264,11 +276,13 @@ static void K_ArcadeLower(char *s)
 	}
 }
 
-// Whether a name is in one of the machine's lists, case ignored.
-static boolean K_ArcadeOwns(arcadeowned_t list, const char *name)
+// Whether a name is in a list of names separated by commas, case ignored.
+static boolean K_ArcadeInList(const char *p, const char *name)
 {
 	char want[64];
-	const char *p = arcade.owned[list];
+
+	if (p == NULL)
+		return false;
 
 	strlcpy(want, name, sizeof want);
 	K_ArcadeLower(want);
@@ -295,6 +309,25 @@ static boolean K_ArcadeOwns(arcadeowned_t list, const char *name)
 	}
 
 	return false;
+}
+
+// What State 0 gives, for one of the machine's lists.
+static const char *K_ArcadeBaseList(arcadeowned_t list)
+{
+	switch (list)
+	{
+		case OWN_SKINS: return ARCADE_DEFAULT_SKINS;
+		case OWN_COLORS: return ARCADE_DEFAULT_COLORS;
+		case OWN_CUPS: return ARCADE_DEFAULT_CUPS;
+		default: return NULL;
+	}
+}
+
+// Whether the machine owns a name: State 0's, or won since (arcade.dat).
+static boolean K_ArcadeOwns(arcadeowned_t list, const char *name)
+{
+	return (K_ArcadeInList(K_ArcadeBaseList(list), name)
+		|| K_ArcadeInList(arcade.owned[list], name));
 }
 
 //
@@ -693,8 +726,8 @@ void K_ArcadeInit(void)
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
 	K_ArcadeParseKeys("test_keys", ARCADE_DEFAULT_TEST, &arcade.test);
 	strlcpy(arcade.code, ARCADE_DEFAULT_CODE, sizeof arcade.code);
-	strlcpy(arcade.owned[OWN_SKINS], ARCADE_DEFAULT_SKINS, sizeof arcade.owned[OWN_SKINS]);
-	strlcpy(arcade.owned[OWN_CUPS], ARCADE_DEFAULT_CUPS, sizeof arcade.owned[OWN_CUPS]);
+	// The owned lists start empty: State 0 is owned without them
+	// (K_ArcadeOwns), they hold what the levels win.
 
 	// Read even with the mode off: its code turns it on.
 	K_ArcadeReadPairs(ARCADE_INI, K_ArcadeApplyIni);

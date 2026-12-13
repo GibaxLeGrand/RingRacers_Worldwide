@@ -1302,6 +1302,23 @@ static boolean K_ArcadeTimerRuns(const player_t *player)
 
 static void K_ArcadeAttackThink(player_t *player);
 
+// The timer's events, in the log only (I_OutputMsg: the log file and the
+// standard output, not the console on the screen), so that a test can be
+// read without the player's memory of the HUD (2026-12-13): the start,
+// each checkpoint's seconds, the time over, with the player and the
+// leveltime. The time in tenths of the timer's seconds, rounded up as the
+// HUD rounds its seconds; "99 shown" past 99. A few lines a lap, none in
+// the tics between.
+static void K_ArcadeTimerLog(size_t n, const player_t *player, const char *what)
+{
+	const UINT32 tenths = (player->arcadetimer * 10 + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND;
+
+	I_OutputMsg("arcade_timer: P%u, leveltime %u: %s, now %u.%u s%s\n",
+		(unsigned)(n + 1), (unsigned)leveltime, what,
+		(unsigned)(tenths / 10), (unsigned)(tenths % 10),
+		(player->arcadetimer > 99 * ARCADE_TIMERSECOND) ? " (99 shown)" : "");
+}
+
 void K_ArcadeRaceTimerThink(player_t *player)
 {
 	const size_t n = (size_t)(player - players);
@@ -1327,12 +1344,16 @@ void K_ArcadeRaceTimerThink(player_t *player)
 	if (player->exiting || (player->pflags & PF_NOCONTEST))
 		return;
 
+	if (leveltime == starttime)
+		K_ArcadeTimerLog(n, player, "the start");
+
 	// No timer yet after the start (a player who came in later, a reborn
 	// that cleared it): the start's. One that ran out is a time over above.
 	if (player->arcadetimer == 0)
 	{
 		player->arcadetimer = ARCADE_TIMERSTART;
 		player->arcadepoints = player->gradingpointnum;
+		K_ArcadeTimerLog(n, player, "the start's, none yet");
 	}
 
 	// Each checkpoint passed since the last tic: its seconds. A count gone
@@ -1342,8 +1363,7 @@ void K_ArcadeRaceTimerThink(player_t *player)
 		const UINT16 passed = (UINT16)(player->gradingpointnum - player->arcadepoints);
 		const UINT32 seconds = (UINT32)passed * (UINT32)cv_arcadecheckpoint.value;
 		player->arcadetimer += seconds * ARCADE_TIMERSECOND;
-		CONS_Debug(DBG_GAMELOGIC, "arcade: player %u, checkpoint: +%u s\n",
-			(unsigned)(n + 1), (unsigned)seconds);
+		K_ArcadeTimerLog(n, player, va("checkpoint +%u s", (unsigned)seconds));
 	}
 	player->arcadepoints = player->gradingpointnum;
 
@@ -1352,6 +1372,7 @@ void K_ArcadeRaceTimerThink(player_t *player)
 
 	if (player->arcadetimer == 0)
 	{
+		K_ArcadeTimerLog(n, player, "time over");
 		CONS_Printf("arcade: time over for player %u\n", (unsigned)(n + 1));
 		P_DoTimeOver(player);
 	}

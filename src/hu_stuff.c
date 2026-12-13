@@ -16,6 +16,7 @@
 #include "byteptr.h"
 #include "hu_stuff.h"
 #include "k_rollback.h" // K_RollbackChatSilenced
+#include "k_arcade.h" // K_ArcadeActive
 #include "font.h"
 
 #include "k_menu.h" // highlightflags
@@ -514,7 +515,8 @@ void HU_AddChatText(const char *text, boolean playsound)
 	if (K_RollbackChatSilenced(text))
 		return;
 
-	if (playsound && cv_consolechat.value != 2)	// Don't play the sound if we're using hidden chat.
+	// WORLDWIDE: the arcade shows no chat, so it does not beep for it either.
+	if (playsound && cv_consolechat.value != 2 && !K_ArcadeActive())	// Don't play the sound if we're using hidden chat.
 		S_StartSound(NULL, sfx_radio);
 	// reguardless of our preferences, put all of this in the chat buffer in case we decide to change from oldchat mid-game.
 
@@ -1120,6 +1122,14 @@ void HU_clearChatChars(void)
 //
 boolean HU_Responder(event_t *ev)
 {
+	// WORLDWIDE: no chat in the arcade (Gibax, 2026-12-14): a cabinet neither
+	// types one nor shows one. What it says still goes to the log.
+	if (K_ArcadeActive())
+	{
+		chat_on = false;
+		return false;
+	}
+
 	// A character typed with the system's keyboard layout (I_SetTextInputMode).
 	if (ev->type == ev_text)
 	{
@@ -2064,7 +2074,7 @@ void HU_Drawer(void)
 		typelines = 1;
 		chat_scrolltime = 0;
 
-		if (!OLDCHAT && cv_consolechat.value < 2 && netgame) // Don't display minimized chat if you set the mode to Window (Hidden)
+		if (!OLDCHAT && cv_consolechat.value < 2 && netgame && !K_ArcadeActive()) // Don't display minimized chat if you set the mode to Window (Hidden)
 			HU_drawMiniChat(); // draw messages in a cool fashion.
 	}
 

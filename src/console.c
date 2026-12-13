@@ -33,6 +33,7 @@
 #include "i_threads.h"
 #include "d_main.h"
 #include "k_menu.h"
+#include "k_arcade.h" // K_ArcadeActive
 #include "filesrch.h"
 #include "m_misc.h"
 
@@ -1919,9 +1920,11 @@ void CON_Drawer(void)
 	if (con_curlines != con_destlines)
 		CON_MoveConsole();
 
+	// WORLDWIDE: the arcade shows no console lines over the game (Gibax,
+	// 2026-12-14); its key still opens the console.
 	if (con_curlines > 0)
 		CON_DrawConsole();
-	else if (CON_GamestateDrawHudLines() == true)
+	else if (CON_GamestateDrawHudLines() == true && !K_ArcadeActive())
 		CON_DrawHudlines();
 
 	Unlock_state();

@@ -26,6 +26,7 @@
 #include "i_net.h" // I_NetMakeNode
 #include "i_system.h"
 #include "i_time.h" // I_GetTime
+#include "k_bot.h" // MAXBOTDIFFICULTY
 #include "k_follower.h"
 #include "k_grandprix.h" // grandprixinfo
 #include "k_menu.h"
@@ -88,6 +89,13 @@ static const char arcade_default_ini[] =
 	"coin_keys = " ARCADE_DEFAULT_COIN "\n"
 	"test_keys = " ARCADE_DEFAULT_TEST "\n"
 	"\n"
+	"# Match Race bots: off, or their level, 1 to 13 (13 is the game's MAX);\n"
+	"# how many race with the people; and whether they race too when several\n"
+	"# people do (yes or no).\n"
+	"match_bots = off\n"
+	"match_bot_count = 7\n"
+	"match_bots_together = yes\n"
+	"\n"
 	"# Typed as a password in the game's menus (Extras > Password) turns the\n"
 	"# arcade mode on. Its service screen (a test key) quits the game.\n"
 	"code = " ARCADE_DEFAULT_CODE "\n";
@@ -146,6 +154,9 @@ typedef enum
 	SERVICE_MODE,
 	SERVICE_COINS,
 	SERVICE_CLEAR,
+	SERVICE_BOTS,
+	SERVICE_BOTCOUNT,
+	SERVICE_BOTSTOGETHER,
 	SERVICE_NORMAL,
 	SERVICE_QUIT,
 	SERVICE_RETURN,
@@ -175,6 +186,9 @@ static struct
 	// arcade.ini
 	boolean freeplay;
 	UINT8 coinspercredit;
+	UINT8 botlevel;        // Match Race bots: 0 none, else their level (1 to MAXBOTDIFFICULTY)
+	UINT8 botcount;        // how many, with the people
+	boolean botstogether;  // and with several people too
 	arcadekeys_t start, coin, test;
 	char code[ARCADE_MAXCODE+1];
 
@@ -503,6 +517,35 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 			arcade.coinspercredit = (UINT8)n;
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: coins_per_credit is 1 to 9, not \"%s\"\n", value);
+	}
+	else if (!strcmp(k, "match_bots"))
+	{
+		const INT32 n = atoi(value);
+		K_ArcadeLower(value);
+		if (!strcmp(value, "off"))
+			arcade.botlevel = 0;
+		else if (n >= 1 && n <= MAXBOTDIFFICULTY)
+			arcade.botlevel = (UINT8)n;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: match_bots is off or 1 to %d, not \"%s\"\n", MAXBOTDIFFICULTY, value);
+	}
+	else if (!strcmp(k, "match_bot_count"))
+	{
+		const INT32 n = atoi(value);
+		if (n >= 1 && n <= MAXPLAYERS - 1)
+			arcade.botcount = (UINT8)n;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: match_bot_count is 1 to %d, not \"%s\"\n", MAXPLAYERS - 1, value);
+	}
+	else if (!strcmp(k, "match_bots_together"))
+	{
+		K_ArcadeLower(value);
+		if (!strcmp(value, "yes"))
+			arcade.botstogether = true;
+		else if (!strcmp(value, "no"))
+			arcade.botstogether = false;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: match_bots_together is yes or no, not \"%s\"\n", value);
 	}
 	else if (!strcmp(k, "start_keys"))
 		K_ArcadeParseKeys(k, value, &arcade.start);
@@ -1305,6 +1348,9 @@ void K_ArcadeInit(void)
 
 	arcade.freeplay = true;
 	arcade.coinspercredit = 1;
+	arcade.botlevel = 0;
+	arcade.botcount = 7;
+	arcade.botstogether = true;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
 	K_ArcadeParseKeys("test_keys", ARCADE_DEFAULT_TEST, &arcade.test);
@@ -2342,6 +2388,40 @@ static void K_ArcadeContinueTimeUp(void)
 	K_ArcadeContinueChoose(false);
 }
 
+// A Match Race's map vote is over, its race about to load: its bots, from
+// the cabinet's settings (Gibax, 2026-12-13). The game adds them as the map
+// loads (K_UpdateMatchRaceBots), on every machine, from the synced bot level
+// (cv_kartbot) and players' cap (cv_maxplayers): the host sets both, its
+// own settings for everyone, sent ahead of the map. The people are counted
+// now, those who joined during the vote too.
+void K_ArcadeRoundBots(void)
+{
+	UINT8 i, people = 0, level;
+
+	if (!K_ArcadeInSession() || !server || gamestate != GS_VOTING
+		|| grandprixinfo.gp || modeattacking != ATTACKING_NONE || gametype != GT_RACE)
+		return;
+
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		if (playeringame[i] && !players[i].bot)
+			people++;
+	}
+
+	level = (people > 1 && !arcade.botstogether) ? 0 : arcade.botlevel;
+
+	if (level > 0)
+		CV_SetValue(&cv_maxplayers, min(MAXPLAYERS, people + arcade.botcount));
+	CV_SetValue(&cv_kartbot, level);
+
+	if (level > 0)
+		CONS_Printf("arcade: the race's bots: %u, level %u (%u %s)\n",
+			(unsigned)(min(MAXPLAYERS, people + arcade.botcount) - people), (unsigned)level,
+			(unsigned)people, (people == 1) ? "person" : "people");
+	else
+		CONS_Printf("arcade: the race's bots: none\n");
+}
+
 boolean K_ArcadeAsksContinue(void)
 {
 	// After a vote, G_AfterIntermission goes on to its map. The Grand Prix
@@ -2618,6 +2698,29 @@ static void K_ArcadeServiceChoose(void)
 			K_ArcadeSaveDat();
 			break;
 
+		case SERVICE_BOTS:
+		{
+			char n[8];
+			arcade.botlevel = (UINT8)((arcade.botlevel + 1) % (MAXBOTDIFFICULTY + 1));
+			snprintf(n, sizeof n, "%u", (unsigned)arcade.botlevel);
+			K_ArcadeSetIniValue("match_bots", arcade.botlevel ? n : "off");
+			break;
+		}
+
+		case SERVICE_BOTCOUNT:
+		{
+			char n[8];
+			arcade.botcount = (UINT8)((arcade.botcount % (MAXPLAYERS - 1)) + 1);
+			snprintf(n, sizeof n, "%u", (unsigned)arcade.botcount);
+			K_ArcadeSetIniValue("match_bot_count", n);
+			break;
+		}
+
+		case SERVICE_BOTSTOGETHER:
+			arcade.botstogether = !arcade.botstogether;
+			K_ArcadeSetIniValue("match_bots_together", arcade.botstogether ? "yes" : "no");
+			break;
+
 		case SERVICE_NORMAL:
 			K_ArcadeToNormalGame();
 			return;
@@ -2873,8 +2976,8 @@ static void K_ArcadeDrawPressStart(void)
 
 static void K_ArcadeDrawService(void)
 {
-	const INT32 boxw = 220, boxh = 120;
-	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 40;
+	const INT32 boxw = 220, boxh = 156;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 22;
 	UINT8 i;
 
 	V_DrawFill(x, y, boxw, boxh, 159);
@@ -2882,7 +2985,7 @@ static void K_ArcadeDrawService(void)
 
 	for (i = 0; i < NUMSERVICEITEMS; i++)
 	{
-		const INT32 ly = y + 28 + i*14;
+		const INT32 ly = y + 26 + i*12;
 		const INT32 hl = (i == arcade.serviceitem) ? V_YELLOWMAP : 0;
 		const char *label = "";
 		const char *value = NULL;
@@ -2900,6 +3003,20 @@ static void K_ArcadeDrawService(void)
 			case SERVICE_CLEAR:
 				label = "CLEAR CREDITS";
 				value = va("%u", (unsigned)arcade.credits);
+				break;
+			case SERVICE_BOTS:
+				label = "MATCH RACE BOTS";
+				value = (arcade.botlevel == 0) ? "OFF"
+					: (arcade.botlevel >= MAXBOTDIFFICULTY) ? "LV.MAX"
+					: va("LV.%u", (unsigned)arcade.botlevel);
+				break;
+			case SERVICE_BOTCOUNT:
+				label = "NUMBER OF BOTS";
+				value = va("%u", (unsigned)arcade.botcount);
+				break;
+			case SERVICE_BOTSTOGETHER:
+				label = "BOTS WITH 2+ PLAYERS";
+				value = arcade.botstogether ? "YES" : "NO";
 				break;
 			case SERVICE_NORMAL:
 				label = "NORMAL GAME";

@@ -5148,6 +5148,9 @@ void G_AfterIntermission(void)
 	if (K_ArcadeAsksContinue())
 		return;
 
+	// WORLDWIDE: after its map vote, a Match Race's bots (k_arcade.c).
+	K_ArcadeRoundBots();
+
 	if (gamestate != GS_VOTING)
 	{
 		G_GetNextMap();

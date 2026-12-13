@@ -1473,9 +1473,25 @@ static void K_ArcadeToTitle(void)
 	K_ArcadeClearSession();
 }
 
+// The arcade's netgames run the game's own netcode, not WORLDWIDE's
+// (Gibax, 2026-12-13: "desactive le mode worldwide"): no corrections and
+// no prediction, which cabinets on one LAN have no lag for. Set with
+// nobody connected (its callback refuses a change under connected players,
+// and is not called here), never saved: the arcade writes no config, and
+// NORMAL GAME reads the game's back (K_ArcadeToNormalGame).
+static void K_ArcadeStockNetcode(void)
+{
+	if (cv_worldwide.value == 0)
+		return;
+
+	CV_StealthSet(&cv_worldwide, "Off");
+	CONS_Printf("arcade: worldwide off, the game's own netcode\n");
+}
+
 static void K_ArcadeTurnOn(void)
 {
 	arcade.active = true;
+	K_ArcadeStockNetcode();
 	K_ArcadeToTitle();
 	K_ArcadeWriteDefaultIni();
 	K_ArcadeApplyUnlocks();
@@ -1900,6 +1916,7 @@ static void K_ArcadeMapVote_f(void)
 	// This machine's server and its players, as the first map change of a
 	// game starts them (D_MapChange). The players are added on the first
 	// tic, before the vote that follows them.
+	K_ArcadeStockNetcode();
 	SV_SpawnServer();
 
 	if (!Playing() || !server)
@@ -2313,6 +2330,7 @@ static void K_ArcadeLobby_f(void)
 	if (!arcade.active || !arcade.lanlobby || !arcade.lanhost || serverrunning)
 		return;
 
+	K_ArcadeStockNetcode();
 	SV_SpawnServer();
 
 	if (!Playing() || !server || !netgame)

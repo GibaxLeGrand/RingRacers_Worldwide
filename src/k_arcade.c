@@ -1373,6 +1373,44 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 }
 
 //
+// Maps whose laps the arcade changes (Gibax, 2026-12-13: Death Egg Zone in
+// one lap, not three), in a session's races: Grand Prix, Match Race, their
+// duels. Not its Time Attack, whose medal times and records are the game's,
+// over the game's laps. Every cabinet of a LAN race counts the same, and a
+// joining one gets the race's laps with the net save (numlaps).
+//
+
+static const struct
+{
+	const char *map;
+	UINT8 laps;
+} arcade_maplaps[] = {
+	{"RR_DEATHEGG", 1},
+};
+
+UINT8 K_ArcadeLapCount(INT16 mapNum, UINT8 laps)
+{
+	size_t i;
+
+	if (!K_ArcadeInSession() || modeattacking != ATTACKING_NONE
+		|| mapNum < 0 || mapNum >= nummapheaders || mapheaderinfo[mapNum] == NULL
+		|| mapheaderinfo[mapNum]->lumpname == NULL)
+		return laps;
+
+	for (i = 0; i < sizeof arcade_maplaps / sizeof *arcade_maplaps; i++)
+	{
+		if (!stricmp(mapheaderinfo[mapNum]->lumpname, arcade_maplaps[i].map))
+		{
+			CONS_Printf("arcade: %s in %u lap%s\n", arcade_maplaps[i].map,
+				(unsigned)arcade_maplaps[i].laps, (arcade_maplaps[i].laps == 1) ? "" : "s");
+			return arcade_maplaps[i].laps;
+		}
+	}
+
+	return laps;
+}
+
+//
 // The Time Attack (Gibax, 2026-12-10): five minutes on the map, from its
 // first run. In them, a run can be retried as often as the player likes, a
 // finished one too, and a run that ends starts the next one; when they are

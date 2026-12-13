@@ -144,6 +144,10 @@ void K_ArcadeTimeRecordBeaten(void);
 // contest), as the game updates its records (G_UpdateRecords): the arcade's
 // XP for the medal times it beat.
 void K_ArcadeTimeAttackRun(INT16 map, tic_t time);
+
+// The laps of a race on map (0-based) in an arcade session, from the map's
+// own (K_RaceLapCount, the map default): Death Egg Zone in one.
+UINT8 K_ArcadeLapCount(INT16 mapNum, UINT8 laps);
 SINT8 K_ArcadeGrandPrixBots(SINT8 speed);
 
 // After a Match Race's map vote, before its race loads (G_AfterIntermission):

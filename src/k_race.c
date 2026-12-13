@@ -40,6 +40,7 @@
 #include "k_waypoint.h"
 #include "k_bot.h"
 #include "k_hud.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeLapCount
 
 line_t *finishBeamLine = NULL;
 
@@ -469,7 +470,8 @@ UINT8 K_RaceLapCount(INT16 mapNum)
 		if (gamespeed == KARTSPEED_EASY && laps > 2)
 			laps = (3*laps + 4 - 1) / 4; // 3/4th laps, rounded
 
-		return laps;
+		// WORLDWIDE: the arcade mode's own (k_arcade.c).
+		return K_ArcadeLapCount(mapNum, laps);
 	}
 
 	return cv_numlaps.value;

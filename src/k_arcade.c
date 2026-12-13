@@ -56,6 +56,7 @@
 
 // The session's timers (spec, 2).
 #define ARCADE_CHARSTIME (60*TICRATE)
+#define ARCADE_CONTROLSTIME (15*TICRATE) // each player's gamepad layout (Gibax, 2026-12-13)
 #define ARCADE_LANTIME (30*TICRATE)
 #define ARCADE_MODETIME (20*TICRATE)
 #define ARCADE_COURSETIME (30*TICRATE)
@@ -126,6 +127,7 @@ typedef enum
 {
 	STAGE_NONE,
 	STAGE_CHARS,  // the game's character select, where the players join
+	STAGE_CONTROLS, // each player's gamepad layout
 	STAGE_LAN,    // the wait for the other cabinets on the LAN
 	STAGE_MODE,   // the vote on the mode
 	STAGE_COURSE, // the game's cup, course and time attack screens
@@ -188,6 +190,10 @@ static struct
 	tic_t stageleft;
 	UINT8 modepos[MAXSPLITSCREENPLAYERS];
 	boolean modevoted[MAXSPLITSCREENPLAYERS];
+
+	// Each player's gamepad layout, and whether they chose it.
+	UINT8 layoutpos[MAXSPLITSCREENPLAYERS];
+	boolean layoutok[MAXSPLITSCREENPLAYERS];
 
 	// The service screen.
 	UINT8 serviceitem;
@@ -1943,6 +1949,205 @@ static void K_ArcadeOpenLanWait(void)
 	M_SetupNextMenu(&ARCADE_LanDef, false);
 }
 
+//
+// The controls (Gibax, 2026-12-13): after the characters, each player picks
+// how their gamepad drives, one of three layouts. The keyboard keeps its own
+// keys. The game's own layout (g_input.c) is the first.
+//
+
+#define ARCADE_PAD_A (KEY_JOY1+0)
+#define ARCADE_PAD_B (KEY_JOY1+1)
+#define ARCADE_PAD_Y (KEY_JOY1+3)
+#define ARCADE_PAD_LB (KEY_JOY1+9)
+#define ARCADE_PAD_RB (KEY_JOY1+10)
+#define ARCADE_PAD_LT (KEY_AXIS1+8)
+#define ARCADE_PAD_RT (KEY_AXIS1+9)
+
+typedef enum
+{
+	LAYOUT_STANDARD, // the game's: A gas, X brake, LT item, RT drift
+	LAYOUT_TRIGGERS, // RT gas, X brake, A item, LT drift
+	LAYOUT_BUMPERS,  // A gas, X brake, B item, LB or RB drift
+	NUMLAYOUTS
+} arcadelayout_t;
+
+static const struct
+{
+	const char *name;
+	const char *lines[4];
+} arcade_layouts[NUMLAYOUTS] = {
+	{"STANDARD", {"A  GAS", "X  BRAKE", "LT ITEM", "RT DRIFT"}},
+	{"TRIGGERS", {"RT GAS", "X  BRAKE", "A  ITEM", "LT DRIFT"}},
+	{"BUMPERS",  {"A  GAS", "X  BRAKE", "B  ITEM", "LB/RB DRIFT"}},
+};
+
+// A layout's controls: the game's defaults, the gamepad's buttons (their
+// second column, g_input.c) moved. A button a layout takes from another
+// control gives that control a free one.
+static void K_ArcadeLayoutControls(UINT8 layout, INT32 (*c)[MAXINPUTMAPPING])
+{
+	memcpy(c, gamecontroldefault, sizeof gamecontroldefault);
+
+	switch ((arcadelayout_t)layout)
+	{
+		case LAYOUT_TRIGGERS:
+			c[gc_accel][1] = ARCADE_PAD_RT;
+			c[gc_drift][1] = ARCADE_PAD_LT;
+			c[gc_item][1] = ARCADE_PAD_A;
+			break;
+
+		case LAYOUT_BUMPERS:
+			c[gc_item][1] = ARCADE_PAD_B;
+			c[gc_drift][1] = ARCADE_PAD_RB;
+			c[gc_drift][2] = ARCADE_PAD_LB;
+			c[gc_lookback][1] = ARCADE_PAD_LT; // B is the item's
+			c[gc_bail][1] = ARCADE_PAD_Y;      // LB is the drift's
+			c[gc_spindash][1] = ARCADE_PAD_RT; // Y is the bail's
+			c[gc_vote][1] = 0;                 // RB is the drift's
+			break;
+
+		case LAYOUT_STANDARD:
+		default:
+			break;
+	}
+}
+
+static boolean K_ArcadeControlsInput(INT32 ch);
+static void K_ArcadeDrawControls(void);
+
+static menuitem_t ARCADE_ControlsMenu[] =
+{
+	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0},
+};
+
+static menu_t ARCADE_ControlsDef = {
+	sizeof (ARCADE_ControlsMenu) / sizeof (menuitem_t),
+	NULL,
+	0,
+	ARCADE_ControlsMenu,
+	0, 0,
+	0, 0,
+	MBF_CANTRESTORE,
+	NULL,
+	1, 5,
+	K_ArcadeDrawControls,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	K_ArcadeControlsInput
+};
+
+static void K_ArcadeOpenControls(void)
+{
+	UINT8 i;
+
+	memset(arcade.layoutpos, 0, sizeof arcade.layoutpos);
+	memset(arcade.layoutok, 0, sizeof arcade.layoutok);
+
+	// The presses that ended the characters do not choose here.
+	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+		menucmd[i].delay = MENUDELAYTIME;
+
+	ARCADE_ControlsDef.lastOn = 0;
+	M_SetupNextMenu(&ARCADE_ControlsDef, false);
+}
+
+// Everyone chose, or the time is up (a player who did not choose keeps the
+// layout under their cursor): each layout is applied, then the LAN wait.
+// Nothing applies a profile's controls again during the session: a
+// connection does only with no profile at all (cv_currprofile -1,
+// CL_ConnectToServer), and the arcade's players are Guest.
+static void K_ArcadeControlsDone(void)
+{
+	INT32 controls[num_gamecontrols][MAXINPUTMAPPING];
+	UINT8 i;
+
+	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		const UINT8 layout = (arcade.layoutpos[i] < NUMLAYOUTS) ? arcade.layoutpos[i] : 0;
+
+		K_ArcadeLayoutControls(layout, controls);
+		G_ApplyControlScheme(i, controls);
+		CONS_Printf("arcade: P%u drives with the %s layout\n", (unsigned)(i + 1),
+			arcade_layouts[layout].name);
+	}
+
+	K_ArcadeOpenLanWait();
+}
+
+static boolean K_ArcadeControlsInput(INT32 ch)
+{
+	boolean allchose = true;
+	UINT8 i;
+
+	(void)ch;
+
+	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		if (arcade.layoutok[i])
+			continue;
+
+		allchose = false;
+
+		if (menucmd[i].delay > 0)
+			continue;
+
+		if (menucmd[i].dpad_lr != 0 || menucmd[i].dpad_ud != 0)
+		{
+			const INT32 d = (menucmd[i].dpad_lr != 0) ? menucmd[i].dpad_lr : menucmd[i].dpad_ud;
+			arcade.layoutpos[i] = (UINT8)((arcade.layoutpos[i] + NUMLAYOUTS + ((d > 0) ? 1 : -1)) % NUMLAYOUTS);
+			S_StartSound(NULL, sfx_s3k5b);
+			M_SetMenuDelay(i);
+		}
+		else if (M_MenuConfirmPressed(i) || M_MenuButtonPressed(i, MBT_START))
+		{
+			arcade.layoutok[i] = true;
+			S_StartSound(NULL, sfx_s3k63);
+			M_SetMenuDelay(i);
+		}
+	}
+
+	// Everyone chose: no more waiting, the ticker applies the layouts.
+	if (allchose)
+		arcade.stageleft = 0;
+
+	return true;
+}
+
+static void K_ArcadeDrawControls(void)
+{
+	const INT32 boxw = 280, boxh = 130;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 34;
+	const INT32 cellw = boxw / MAXSPLITSCREENPLAYERS;
+	const UINT8 n = min(setup_numplayers, MAXSPLITSCREENPLAYERS);
+	const INT32 left = BASEVIDWIDTH/2 - (n * cellw)/2;
+	UINT8 i, l;
+
+	V_DrawFill(x, y, boxw, boxh, 159);
+	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, 0, "CONTROLS");
+
+	for (i = 0; i < n; i++)
+	{
+		const UINT8 layout = (arcade.layoutpos[i] < NUMLAYOUTS) ? arcade.layoutpos[i] : 0;
+		const INT32 cx = left + i*cellw + cellw/2;
+		const INT32 hl = arcade.layoutok[i] ? V_GREENMAP : V_YELLOWMAP;
+
+		V_DrawCenteredThinString(cx, y + 26, V_YELLOWMAP, va("P%u", (unsigned)(i + 1)));
+		V_DrawCenteredThinString(cx, y + 40, hl,
+			arcade.layoutok[i] ? arcade_layouts[layout].name : va("< %s >", arcade_layouts[layout].name));
+
+		for (l = 0; l < 4; l++)
+			V_DrawCenteredThinString(cx, y + 56 + l*10, 0, arcade_layouts[layout].lines[l]);
+
+		if (arcade.layoutok[i])
+			V_DrawCenteredThinString(cx, y + 100, V_GREENMAP, "OK");
+	}
+
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_GRAYMAP,
+		"LEFT / RIGHT: CHOOSE   A: OK   (GAMEPAD)");
+}
+
 void K_ArcadeCharactersDone(void)
 {
 	UINT8 i;
@@ -1956,7 +2161,8 @@ void K_ArcadeCharactersDone(void)
 			CV_StealthSet(&cv_playername[i], skins[s]->realname);
 	}
 
-	K_ArcadeOpenLanWait();
+	// Each player's gamepad layout, then the LAN wait.
+	K_ArcadeOpenControls();
 }
 
 //
@@ -2230,6 +2436,8 @@ static arcadestage_t K_ArcadeStageOf(const menu_t *m)
 {
 	if (m == &PLAY_CharSelectDef)
 		return STAGE_CHARS;
+	if (m == &ARCADE_ControlsDef)
+		return STAGE_CONTROLS;
 	if (m == &ARCADE_LanDef)
 		return STAGE_LAN;
 	if (m == &ARCADE_ModeDef)
@@ -2246,6 +2454,7 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 	switch (stage)
 	{
 		case STAGE_CHARS: return ARCADE_CHARSTIME;
+		case STAGE_CONTROLS: return ARCADE_CONTROLSTIME;
 		case STAGE_LAN: return ARCADE_LANTIME;
 		case STAGE_MODE: return ARCADE_MODETIME;
 		case STAGE_COURSE: return ARCADE_COURSETIME;
@@ -2314,6 +2523,12 @@ void K_ArcadeMenuTicker(void)
 	{
 		case STAGE_CHARS:
 			M_CharacterSelectForceReady();
+			break;
+
+		case STAGE_CONTROLS:
+			// Once; again a second later if the screen is still there.
+			K_ArcadeControlsDone();
+			arcade.stageleft = TICRATE;
 			break;
 
 		case STAGE_LAN:

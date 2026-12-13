@@ -1251,15 +1251,20 @@ static void K_ArcadeUptime(void)
 }
 
 //
-// The race's timer (spec, 3): 99 for each player, one of its seconds every
-// 1.2 real seconds, back to 99 at each lap, Time Over at 0.
+// The race's timer (spec, 3): 99 for each player at the start, one of its
+// seconds every 1.2 real seconds, Time Over at 0. Each checkpoint passed
+// gives 35 more (Gibax, 2026-12-13, instead of 99 again at each lap), and
+// the timer goes past 99 with them; it shows 99 at most, until it is back
+// under (98, 97...). A checkpoint is the game's grading point: each
+// checkpoint of the lap and its line (K_CheckpointCrossAward).
 //
 
 #define ARCADE_TIMERSECOND (TICRATE * 6 / 5) // 42 tics
 #define ARCADE_TIMERFULL (99 * ARCADE_TIMERSECOND)
+#define ARCADE_TIMERCHECKPOINT (35 * ARCADE_TIMERSECOND)
 
 static tic_t arcade_racetimer[MAXPLAYERS];
-static UINT8 arcade_racelaps[MAXPLAYERS];
+static UINT16 arcade_racepoints[MAXPLAYERS];
 
 // Races only (not Battle, not the bonus or Sealed Star rounds, not Time
 // Trial, which keeps the game's own clock), people only (a bot has no
@@ -1289,16 +1294,27 @@ void K_ArcadeRaceTimerThink(player_t *player)
 	if (n >= MAXPLAYERS || !K_ArcadeTimerRuns(player))
 		return;
 
-	// Full before the start, and again each time a lap is counted.
-	if (leveltime < starttime || player->laps != arcade_racelaps[n])
+	// Full before the start.
+	if (leveltime < starttime)
 	{
 		arcade_racetimer[n] = ARCADE_TIMERFULL;
-		arcade_racelaps[n] = player->laps;
+		arcade_racepoints[n] = player->gradingpointnum;
 		return;
 	}
 
 	if (player->exiting || (player->pflags & PF_NOCONTEST))
 		return;
+
+	// Each checkpoint passed since the last tic: its seconds. A count gone
+	// down (a new level) gives none.
+	if (player->gradingpointnum > arcade_racepoints[n])
+	{
+		const UINT16 passed = (UINT16)(player->gradingpointnum - arcade_racepoints[n]);
+		arcade_racetimer[n] += passed * ARCADE_TIMERCHECKPOINT;
+		CONS_Debug(DBG_GAMELOGIC, "arcade: player %u, checkpoint: +%u s\n",
+			(unsigned)(n + 1), (unsigned)(passed * 35));
+	}
+	arcade_racepoints[n] = player->gradingpointnum;
 
 	if (arcade_racetimer[n] > 0)
 		arcade_racetimer[n]--;
@@ -1321,7 +1337,8 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 	if (leveltime < starttime)
 		return 99;
 
-	return (INT32)((arcade_racetimer[n] + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND);
+	// Never more than 99 shown, however much is banked.
+	return (INT32)min(99, (arcade_racetimer[n] + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND);
 }
 
 //

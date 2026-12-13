@@ -914,6 +914,12 @@ consvar_t cv_kartdebugnodes = ServerCheat("debugnodes", "Off").on_off().descript
 
 consvar_t cv_1pswap = PlayerCheat("1pswap", "1").min_max(1, MAXSPLITSCREENPLAYERS).description("Let P1's Profile control a different splitscreen player");
 
+// WORLDWIDE test tool: this machine's kart driven by the bots' own driving at
+// that difficulty (1 to MAXBOTDIFFICULTY, k_bot.h), its commands sent as a
+// human's (g_build_ticcmd.cpp). A cheat, so only on a server with cheats on:
+// the other human of a two-machine test, never a way to race unattended.
+consvar_t cv_autopilot = PlayerCheat("autopilot", "0").min_max(0, 13).description("Drive this machine's kart with the bot AI at this difficulty (testing)");
+
 #ifdef DEVELOP
 	consvar_t cv_debugchallenges = PlayerCheat("debugchallenges", "Off").description("Chao keys are infinite, unlock any tile, relock tiles, animations play quickly").values({
 		{1, "MIN"},

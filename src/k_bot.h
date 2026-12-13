@@ -27,6 +27,9 @@ extern "C" {
 	extern consvar_t cv_takeover;
 #endif
 
+// WORLDWIDE test tool: this machine's kart on the bot AI (g_build_ticcmd.cpp).
+extern consvar_t cv_autopilot;
+
 // Maximum value of botvars.difficulty
 #define MAXBOTDIFFICULTY (13)
 

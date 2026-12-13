@@ -401,6 +401,90 @@ class TiccmdBuilder
 			cmd->turning /= 2;
 	}
 
+	// WORLDWIDE test tool: autopilot N drives this machine's kart with the
+	// bots' own driving (K_BuildBotTiccmd) at difficulty N, and its commands
+	// go out as a human's: the turning, the buttons, the throw, with this
+	// machine's angle worked out from the turning as for a pad
+	// (angle_prediction). A CPU bot is no stand-in for the other human of a
+	// two-machine test -- every machine computes a bot's commands for itself,
+	// nothing of it crosses the network -- this one's do.
+	//
+	// The world is not touched. The bots' memory (botvars) is the
+	// autopilot's own, swapped in around the call and out again, and so is
+	// what gameplay would do with it after a bot's command
+	// (K_UpdateBotGameplayVars, run here on the command just built): the
+	// world's player_t, its last command and griefWarned are put back as they
+	// were. The bots' driving draws nothing from the synced random numbers.
+	//
+	// A cheat (cvars.cpp): only on a server with cheats on.
+	void autopilot_input()
+	{
+		static botvars_t memory[MAXSPLITSCREENPLAYERS];
+		static INT32 memorymap[MAXSPLITSCREENPLAYERS] = {-1, -1, -1, -1};
+		static tic_t memorytime[MAXSPLITSCREENPLAYERS];
+		static INT32 lastitem[MAXSPLITSCREENPLAYERS];
+		static INT32 lastamount[MAXSPLITSCREENPLAYERS];
+
+		if (cv_autopilot.value <= 0 || gamestate != GS_LEVEL)
+		{
+			return;
+		}
+
+		player_t* p = player();
+
+		if (p->mo == NULL || P_MobjWasRemoved(p->mo) || p->spectator)
+		{
+			return;
+		}
+
+		const UINT8 n = forplayer();
+
+		// A new level, or the same one started again: a bot's memory starts
+		// empty there too.
+		if (memorymap[n] != gamemap || leveltime < memorytime[n])
+		{
+			memory[n] = {};
+			memorymap[n] = gamemap;
+		}
+
+		memorytime[n] = leveltime;
+
+		// The item went (used, or lost): gameplay clears a bot's item
+		// confirmation then (k_kart.c), on the world's botvars -- here, on
+		// the autopilot's.
+		if (p->itemtype != lastitem[n] || p->itemamount != lastamount[n])
+		{
+			memory[n].itemconfirm = 0;
+		}
+
+		lastitem[n] = p->itemtype;
+		lastamount[n] = p->itemamount;
+
+		memory[n].style = BOT_STYLE_NORMAL;
+		memory[n].difficulty = cv_autopilot.value;
+
+		const botvars_t worldbotvars = p->botvars;
+		const ticcmd_t worldcmd = p->cmd;
+		const boolean worldgriefwarned = p->griefWarned;
+		ticcmd_t botcmd = {};
+
+		p->botvars = memory[n];
+		K_BuildBotTiccmd(p, &botcmd);
+
+		p->cmd = botcmd;
+		K_UpdateBotGameplayVars(p);
+		memory[n] = p->botvars;
+
+		p->botvars = worldbotvars;
+		p->cmd = worldcmd;
+		p->griefWarned = worldgriefwarned;
+
+		cmd->forwardmove = botcmd.forwardmove;
+		cmd->turning = botcmd.turning;
+		cmd->throwdir = botcmd.throwdir;
+		cmd->buttons = botcmd.buttons;
+	}
+
 	void common_button_input()
 	{
 		auto map = [this](INT32 gamecontrol, UINT32 button)
@@ -480,6 +564,7 @@ public:
 		if (!overlay)
 		{
 			regular_input();
+			autopilot_input(); // WORLDWIDE test tool: replaces the pad's input when on
 		}
 
 		angle_prediction();

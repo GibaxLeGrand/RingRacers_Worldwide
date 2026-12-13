@@ -146,6 +146,7 @@ typedef enum
 	SERVICE_MODE,
 	SERVICE_COINS,
 	SERVICE_CLEAR,
+	SERVICE_NORMAL,
 	SERVICE_QUIT,
 	SERVICE_RETURN,
 	NUMSERVICEITEMS
@@ -1355,6 +1356,34 @@ static void K_ArcadeQuit(void)
 	K_ArcadeSaveDat();
 	CONS_Printf("arcade: quitting; the game starts as itself next time\n");
 	I_Quit();
+}
+
+// NORMAL GAME, on the service screen (Gibax, 2026-12-13; spec 6: back to
+// Ring Racers as it is), from the title. The arcade turns off, and what it
+// changed in the game's memory comes back from the game's own files, which
+// it never writes (G_SaveGameData, PR_SaveProfiles, M_SaveConfig): the
+// unlocks, records and stats (the game data: the arcade's own unlocks would
+// be saved over the player's otherwise), the saved settings a session
+// changes -- names, characters, last profiles -- (the config), and the
+// title's profile, as the game applies it when it starts (d_main.cpp).
+// The game itself has no way to restart.
+static void K_ArcadeToNormalGame(void)
+{
+	char cmd[MAX_WADPATH + 32];
+
+	K_ArcadeSaveDat();
+	K_ArcadeToTitle();
+	arcade.active = false;
+
+	G_LoadGameData();
+
+	snprintf(cmd, sizeof cmd, "exec \"%s\" -immediate", configfile);
+	COM_ImmedExecute(cmd);
+
+	PR_ApplyProfile(cv_ttlprofilen.value, 0);
+
+	CONS_Printf("arcade: off, the game is itself again\n");
+	S_StartSound(NULL, sfx_s3k63);
 }
 
 static void K_ArcadeCoin(void)
@@ -2589,6 +2618,10 @@ static void K_ArcadeServiceChoose(void)
 			K_ArcadeSaveDat();
 			break;
 
+		case SERVICE_NORMAL:
+			K_ArcadeToNormalGame();
+			return;
+
 		case SERVICE_QUIT:
 			K_ArcadeQuit();
 			return;
@@ -2867,6 +2900,9 @@ static void K_ArcadeDrawService(void)
 			case SERVICE_CLEAR:
 				label = "CLEAR CREDITS";
 				value = va("%u", (unsigned)arcade.credits);
+				break;
+			case SERVICE_NORMAL:
+				label = "NORMAL GAME";
 				break;
 			case SERVICE_QUIT:
 				label = "QUIT THE GAME";

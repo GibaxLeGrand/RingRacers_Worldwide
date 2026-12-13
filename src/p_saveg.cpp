@@ -458,6 +458,10 @@ static void P_NetArchivePlayers(savebuffer_t *save)
 
 		WRITEUINT32(save->p, players[i].jointime);
 
+		// WORLDWIDE: the arcade mode's race timer (k_arcade.c).
+		WRITEUINT32(save->p, players[i].arcadetimer);
+		WRITEUINT16(save->p, players[i].arcadepoints);
+
 		WRITEUINT32(save->p, players[i].spectatorReentry);
 		WRITEUINT32(save->p, players[i].griefValue);
 		WRITEUINT8(save->p, players[i].griefStrikes);
@@ -1292,6 +1296,10 @@ static void P_NetUnArchivePlayers(savebuffer_t *save)
 		players[i].timeshitprev = READUINT8(save->p);
 
 		players[i].jointime = READUINT32(save->p);
+
+		// WORLDWIDE: the arcade mode's race timer (k_arcade.c).
+		players[i].arcadetimer = READUINT32(save->p);
+		players[i].arcadepoints = READUINT16(save->p);
 
 		players[i].spectatorReentry = READUINT32(save->p);
 		players[i].griefValue = READUINT32(save->p);
@@ -9729,6 +9737,9 @@ const char *P_NamePlayerField(const uint8_t *buffer, size_t length, uint8_t play
 	FIELD(1, "timeshitprev");
 
 	FIELD(4, "jointime");
+
+	FIELD(4, "arcadetimer");
+	FIELD(2, "arcadepoints");
 
 	FIELD(4, "spectatorReentry");
 	FIELD(4, "griefValue");

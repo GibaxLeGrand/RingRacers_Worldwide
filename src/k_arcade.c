@@ -1253,31 +1253,34 @@ static void K_ArcadeUptime(void)
 }
 
 //
-// The race's timer (spec, 3): 99 for each player at the start, one of its
-// seconds every 1.2 real seconds, Time Over at 0. Each checkpoint passed
-// gives 35 more (Gibax, 2026-12-13, instead of 99 again at each lap), and
-// the timer goes past 99 with them; it shows 99 at most, until it is back
-// under (98, 97...). A checkpoint is the game's grading point: each
+// The race's timer (spec, 3): one for each player, Time Over at 0. Gibax,
+// 2026-12-13: each checkpoint passed gives 35 seconds (instead of 99 again
+// at each lap), and the timer goes past 99 with them; it shows 99 at most,
+// until it is back under (98, 97...). 99 at the start, one of its seconds
+// every 1.2 real seconds. A checkpoint is the game's grading point: each
 // checkpoint of the lap and its line (K_CheckpointCrossAward).
 //
+// The timer is in the player (arcadetimer, arcadepoints), in the net save:
+// a LAN race's cabinets all count every player's, a cabinet that joins gets
+// them, and a rollback puts them back with the rest (Gibax, 2026-12-13: the
+// timer in Match Race too, and in its duels; a Match Race is a netgame).
+// It counts tics.
+//
 
-#define ARCADE_TIMERSECOND (TICRATE * 6 / 5) // 42 tics
-#define ARCADE_TIMERFULL (99 * ARCADE_TIMERSECOND)
+#define ARCADE_TIMERSECOND (TICRATE * 6 / 5) // 42 tics: 1.2 s
+#define ARCADE_TIMERSTARTSECONDS 99
+#define ARCADE_TIMERSTART (ARCADE_TIMERSTARTSECONDS * ARCADE_TIMERSECOND)
 #define ARCADE_TIMERCHECKPOINT (35 * ARCADE_TIMERSECOND)
-
-static tic_t arcade_racetimer[MAXPLAYERS];
-static UINT16 arcade_racepoints[MAXPLAYERS];
 
 // Races only (not Battle, not the bonus or Sealed Star rounds, not Time
 // Trial, which keeps the game's own clock), people only (a bot has no
 // credit), and never in a demo: a demo recorded without the timer would
-// play differently with it.
+// play differently with it. In a netgame, every cabinet runs it for every
+// player, in the game's tic: they are all arcade cabinets in a session.
 static boolean K_ArcadeTimerRuns(const player_t *player)
 {
-	// Not in a netgame: the timer is this machine's, in no net save, and a
-	// time over on one machine only would split the game (LAN prototype).
 	return (K_ArcadeInSession() && gamestate == GS_LEVEL && gametype == GT_RACE
-		&& !modeattacking && !netgame && !player->bot && !player->spectator);
+		&& !modeattacking && !player->bot && !player->spectator);
 }
 
 static void K_ArcadeAttackThink(player_t *player);
@@ -1299,29 +1302,37 @@ void K_ArcadeRaceTimerThink(player_t *player)
 	// Full before the start.
 	if (leveltime < starttime)
 	{
-		arcade_racetimer[n] = ARCADE_TIMERFULL;
-		arcade_racepoints[n] = player->gradingpointnum;
+		player->arcadetimer = ARCADE_TIMERSTART;
+		player->arcadepoints = player->gradingpointnum;
 		return;
 	}
 
 	if (player->exiting || (player->pflags & PF_NOCONTEST))
 		return;
 
+	// No timer yet after the start (a player who came in later, a reborn
+	// that cleared it): the start's. One that ran out is a time over above.
+	if (player->arcadetimer == 0)
+	{
+		player->arcadetimer = ARCADE_TIMERSTART;
+		player->arcadepoints = player->gradingpointnum;
+	}
+
 	// Each checkpoint passed since the last tic: its seconds. A count gone
 	// down (a new level) gives none.
-	if (player->gradingpointnum > arcade_racepoints[n])
+	if (player->gradingpointnum > player->arcadepoints)
 	{
-		const UINT16 passed = (UINT16)(player->gradingpointnum - arcade_racepoints[n]);
-		arcade_racetimer[n] += passed * ARCADE_TIMERCHECKPOINT;
+		const UINT16 passed = (UINT16)(player->gradingpointnum - player->arcadepoints);
+		player->arcadetimer += passed * ARCADE_TIMERCHECKPOINT;
 		CONS_Debug(DBG_GAMELOGIC, "arcade: player %u, checkpoint: +%u s\n",
 			(unsigned)(n + 1), (unsigned)(passed * 35));
 	}
-	arcade_racepoints[n] = player->gradingpointnum;
+	player->arcadepoints = player->gradingpointnum;
 
-	if (arcade_racetimer[n] > 0)
-		arcade_racetimer[n]--;
+	if (player->arcadetimer > 0)
+		player->arcadetimer--;
 
-	if (arcade_racetimer[n] == 0)
+	if (player->arcadetimer == 0)
 	{
 		CONS_Printf("arcade: time over for player %u\n", (unsigned)(n + 1));
 		P_DoTimeOver(player);
@@ -1336,11 +1347,11 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 		|| player->exiting || (player->pflags & PF_NOCONTEST))
 		return -1;
 
-	if (leveltime < starttime)
-		return 99;
+	if (leveltime < starttime || player->arcadetimer == 0)
+		return ARCADE_TIMERSTARTSECONDS;
 
 	// Never more than 99 shown, however much is banked.
-	return (INT32)min(99, (arcade_racetimer[n] + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND);
+	return (INT32)min(99, (player->arcadetimer + ARCADE_TIMERSECOND - 1) / ARCADE_TIMERSECOND);
 }
 
 //
@@ -1474,8 +1485,8 @@ static void K_ArcadeToTitle(void)
 }
 
 // The arcade's netgames run the game's own netcode, not WORLDWIDE's
-// (Gibax, 2026-12-13: "desactive le mode worldwide"): no corrections and
-// no prediction, which cabinets on one LAN have no lag for. Set with
+// (Gibax, 2026-12-13: "desactive le mode worldwide"): no corrections, no
+// prediction, and its timer counted on every cabinet tic for tic. Set with
 // nobody connected (its callback refuses a change under connected players,
 // and is not called here), never saved: the arcade writes no config, and
 // NORMAL GAME reads the game's back (K_ArcadeToNormalGame).

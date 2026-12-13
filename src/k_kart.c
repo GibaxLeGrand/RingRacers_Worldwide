@@ -12043,7 +12043,7 @@ finalise:
 void K_KartPlayerAfterThink(player_t *player)
 {
 	// WORLDWIDE: the arcade mode's race timer (k_arcade.c), after the
-	// player has moved, so that a lap just counted gives 99 again.
+	// player has moved, so that a checkpoint just passed gives its seconds.
 	K_ArcadeRaceTimerThink(player);
 
 	K_KartResetPlayerColor(player);

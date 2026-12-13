@@ -2304,6 +2304,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	UINT32 exp;
 	INT32 gradingfactor;
 	UINT16 gradingpointnum;
+	tic_t arcadetimer; // WORLDWIDE: the arcade's race timer, kept as the grading points are
+	UINT16 arcadepoints;
 
 	UINT16 skincolor;
 	INT32 skin;
@@ -2526,6 +2528,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 		exp = 0;
 		gradingfactor = FRACUNIT;
 		gradingpointnum = 0;
+		arcadetimer = 0;
+		arcadepoints = 0;
 		roundscore = 0;
 		exiting = 0;
 		khudfinish = 0;
@@ -2575,6 +2579,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 		exp = players[player].exp;
 		gradingfactor = players[player].gradingfactor;
 		gradingpointnum = players[player].gradingpointnum;
+		arcadetimer = players[player].arcadetimer;
+		arcadepoints = players[player].arcadepoints;
 
 		finalized = players[player].finalized;
 
@@ -2711,6 +2717,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	p->exp = exp;
 	p->gradingfactor = gradingfactor;
 	p->gradingpointnum = gradingpointnum;
+	p->arcadetimer = arcadetimer;
+	p->arcadepoints = arcadepoints;
 	p->totalring = totalring;
 
 	p->duelscore = duelscore;

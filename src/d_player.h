@@ -1049,6 +1049,12 @@ struct player_t
 
 	tic_t jointime; // Timer when player joins game to change skin/color
 
+	// WORLDWIDE: the arcade mode's race timer (k_arcade.c says in what)
+	// and the checkpoints it has counted. In the net save: a LAN race's
+	// cabinets all keep the same.
+	tic_t arcadetimer;
+	UINT16 arcadepoints;
+
 	tic_t spectatorReentry;
 
 	UINT32 griefValue;

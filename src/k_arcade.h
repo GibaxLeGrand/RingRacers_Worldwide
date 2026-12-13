@@ -139,6 +139,11 @@ void K_ArcadeGrandPrixStart(void);
 // A Time Attack run beat a best time that was there (G_UpdateRecordReplays):
 // the arcade's bonus XP for a ghost beaten.
 void K_ArcadeTimeRecordBeaten(void);
+
+// A Time Attack run finished on map (0-based), in time (UINT32_MAX: no
+// contest), as the game updates its records (G_UpdateRecords): the arcade's
+// XP for the medal times it beat.
+void K_ArcadeTimeAttackRun(INT16 map, tic_t time);
 SINT8 K_ArcadeGrandPrixBots(SINT8 speed);
 
 // After a Match Race's map vote, before its race loads (G_AfterIntermission):

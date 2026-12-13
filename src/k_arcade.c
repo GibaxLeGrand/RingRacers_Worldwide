@@ -848,6 +848,8 @@ static const char *const arcade_poolcups[NUMARCADESTATES] = {
 #define ARCADE_XP_EMERALD 1000
 #define ARCADE_XP_HOUR 100
 #define ARCADE_XP_GHOST 250 // a Time Trial's ghost beaten (spec 5.2; Gibax, 2026-12-13)
+#define ARCADE_XP_MEDAL 250 // a Time Trial run under the bronze time, and each medal above it (Gibax, 2026-12-13)
+#define ARCADE_XP_MEDALTOP 500 // the top medal's step instead (his "diamond": the game's platinum)
 
 // The game's grades are E to S where the spec has D to A: E gives nothing,
 // S as much as A (to be confirmed).
@@ -1394,6 +1396,41 @@ void K_ArcadeTimeRecordBeaten(void)
 
 	CONS_Printf("arcade: Time Attack, a ghost beaten: +%u XP\n", (unsigned)ARCADE_XP_GHOST);
 	K_ArcadeAddXP(ARCADE_XP_GHOST);
+}
+
+// Each run under a medal's time, every time (Gibax, 2026-12-13: "each time
+// you do better than the bronze time, after too"): 250 XP for bronze, 250
+// more for each medal above it, 500 for the top one -- bronze 250, silver
+// 500, gold 750, platinum 1250. The game's medals are its automedal times
+// (p_setup.cpp, from the map's staff ghosts; best first, platinum to
+// bronze), won at or under the time (M_CheckLevelEmblems); a map with no
+// staff ghost has times no run makes (1 to 4 tics).
+void K_ArcadeTimeAttackRun(INT16 map, tic_t time)
+{
+	static const char *const medals[4] = {"platinum", "gold", "silver", "bronze"};
+	UINT32 xp;
+	UINT8 i;
+
+	if (!K_ArcadeInSession() || !arcade.attacking || time == UINT32_MAX
+		|| map < 0 || map >= nummapheaders || mapheaderinfo[map] == NULL)
+		return;
+
+	for (i = 0; i < 4; i++)
+	{
+		if (time <= mapheaderinfo[map]->automedaltime[i])
+			break;
+	}
+
+	if (i == 4)
+		return;
+
+	// The medals from bronze up to this one, platinum's step its own.
+	xp = (4 - max(i, 1)) * ARCADE_XP_MEDAL;
+	if (i == 0)
+		xp += ARCADE_XP_MEDALTOP;
+
+	CONS_Printf("arcade: Time Attack, under the %s time: +%u XP\n", medals[i], (unsigned)xp);
+	K_ArcadeAddXP(xp);
 }
 
 boolean K_ArcadeAllowsRetry(void)

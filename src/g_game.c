@@ -556,6 +556,9 @@ void G_UpdateRecords(void)
 		if (((record->time == 0) || (time < record->time))
 		&& (time < UINT32_MAX)) // DNF
 			record->time = time;
+
+		// WORLDWIDE: each run under a medal's time, in the arcade mode (k_arcade.c).
+		K_ArcadeTimeAttackRun(gamemap-1, time);
 	}
 
 	if (modeattacking & ATTACKING_LAP)

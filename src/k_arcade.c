@@ -1256,19 +1256,20 @@ static void K_ArcadeUptime(void)
 // The race's timer (spec, 3): one for each player, Time Over at 0. Gibax,
 // 2026-12-13: each checkpoint passed gives 35 seconds (instead of 99 again
 // at each lap), and the timer goes past 99 with them; it shows 99 at most,
-// until it is back under (98, 97...). 99 at the start, one of its seconds
-// every 1.2 real seconds. A checkpoint is the game's grading point: each
-// checkpoint of the lap and its line (K_CheckpointCrossAward).
+// until it is back under (98, 97...). Then, 99 being too easy to keep: 60
+// at the start, and one of its seconds every 1.1 real seconds (the spec's
+// 1.2 before). A checkpoint is the game's grading point: each checkpoint
+// of the lap and its line (K_CheckpointCrossAward).
 //
 // The timer is in the player (arcadetimer, arcadepoints), in the net save:
 // a LAN race's cabinets all count every player's, a cabinet that joins gets
 // them, and a rollback puts them back with the rest (Gibax, 2026-12-13: the
 // timer in Match Race too, and in its duels; a Match Race is a netgame).
-// It counts tics.
+// It counts half tics: 1.1 s is 38.5 tics.
 //
 
-#define ARCADE_TIMERSECOND (TICRATE * 6 / 5) // 42 tics: 1.2 s
-#define ARCADE_TIMERSTARTSECONDS 99
+#define ARCADE_TIMERSECOND (TICRATE * 11 / 5) // 77 half tics: 1.1 s
+#define ARCADE_TIMERSTARTSECONDS 60
 #define ARCADE_TIMERSTART (ARCADE_TIMERSTARTSECONDS * ARCADE_TIMERSECOND)
 #define ARCADE_TIMERCHECKPOINT (35 * ARCADE_TIMERSECOND)
 
@@ -1329,8 +1330,8 @@ void K_ArcadeRaceTimerThink(player_t *player)
 	}
 	player->arcadepoints = player->gradingpointnum;
 
-	if (player->arcadetimer > 0)
-		player->arcadetimer--;
+	// A tic is two of its halves.
+	player->arcadetimer = (player->arcadetimer > 2) ? (player->arcadetimer - 2) : 0;
 
 	if (player->arcadetimer == 0)
 	{

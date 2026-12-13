@@ -76,6 +76,7 @@
 #include "k_objects.h"
 #include "k_credits.h"
 #include "k_photo.h" // K_PhotoModeTicker (WORLDWIDE.md section 9)
+#include "k_arcade.h" // WORLDWIDE: the arcade mode (k_arcade.c)
 #include "g_gamedata.h"
 
 #ifdef HAVE_DISCORDRPC
@@ -5136,6 +5137,11 @@ void G_AfterIntermission(void)
 		M_EndModeAttackRun();
 		return;
 	}
+
+	// WORLDWIDE: the arcade mode asks its players first: continue (the vote),
+	// or quit (k_arcade.c). Their answer calls this again.
+	if (K_ArcadeAsksContinue())
+		return;
 
 	if (gamestate != GS_VOTING)
 	{

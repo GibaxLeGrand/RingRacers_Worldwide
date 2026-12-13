@@ -124,6 +124,13 @@ void K_ArcadeRaceTimerThink(player_t *player);
 /** The race timer's seconds for the HUD, or -1 when it has none. */
 INT32 K_ArcadeRaceTimerSeconds(const player_t *player);
 
+/** G_AfterIntermission, after a Match Race or Battle round of the session:
+    the cabinet's players are asked to continue (the game's map vote) or
+    quit. True when the game waits for their answer; the answer calls
+    G_AfterIntermission again. A cabinet that joined a LAN game does not
+    hold it: its host's server decides what comes next. */
+boolean K_ArcadeAsksContinue(void);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

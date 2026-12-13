@@ -60,6 +60,9 @@
 #define ARCADE_MODETIME (20*TICRATE)
 #define ARCADE_COURSETIME (30*TICRATE)
 
+// After a Match Race or Battle round, continue or quit (Gibax, 2026-12-10).
+#define ARCADE_CONTINUETIME (10*TICRATE)
+
 // The defaults follow the usual arcade encoder layout: 1 and 2 start,
 // 5 and 6 coin, 9 service (F2 is the test switch's key in most emulators).
 #define ARCADE_DEFAULT_START "1, 2, ENTER, START BUTTON"
@@ -122,7 +125,15 @@ typedef enum
 	STAGE_LAN,    // the wait for the other cabinets on the LAN
 	STAGE_MODE,   // the vote on the mode
 	STAGE_COURSE, // the game's cup, course and time attack screens
+	STAGE_CONTINUE, // after a round: continue, or quit
 } arcadestage_t;
+
+typedef enum
+{
+	CONTINUE_NONE,
+	CONTINUE_ASKING, // the question is on the screen
+	CONTINUE_YES,    // answered: G_AfterIntermission goes on to the vote
+} arcadecontinue_t;
 
 typedef enum
 {
@@ -186,6 +197,10 @@ static struct
 	boolean lanhost, lanjoining;
 	tic_t lanask;
 	INT32 lannode;
+
+	// Continue or quit, after a round; the cursor: 0 continue, 1 quit.
+	arcadecontinue_t continuing;
+	UINT8 continuepos;
 
 	// A press of Start or Test on the title or during an attract demo, acted
 	// on by the title's ticker.
@@ -1169,11 +1184,19 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 // The mode
 //
 
+// What a session leaves behind, cleared when it starts and when it ends.
+static void K_ArcadeClearSession(void)
+{
+	arcade.continuing = CONTINUE_NONE;
+	arcade.continuepos = 0;
+}
+
 static void K_ArcadeToTitle(void)
 {
 	arcade.phase = ARCADE_TITLE;
 	arcade.stage = STAGE_NONE;
 	arcade.pendingstart = arcade.pendingtest = false;
+	K_ArcadeClearSession();
 }
 
 static void K_ArcadeTurnOn(void)
@@ -1342,6 +1365,7 @@ static void K_ArcadeStartSession(INT32 device)
 	arcade.lanhost = arcade.lanjoining = false;
 	arcade.lanask = 0;
 	arcade.lannode = -1;
+	K_ArcadeClearSession();
 
 	if (device > 0)
 		G_SetDeviceForPlayer(0, device);
@@ -1471,6 +1495,7 @@ static void K_ArcadeModeResolve(void)
 
 	K_ArcadeSetRules();
 	itemOn = winner;
+
 	ARCADE_ModeMenu[winner].itemaction.routine(0);
 
 	// The LAN's host: Match Race and Battle are its netgame, as the game's
@@ -1777,6 +1802,252 @@ void K_ArcadeCharactersDone(void)
 }
 
 //
+// Continue or quit (Gibax, 2026-12-10): after a Match Race or Battle round of
+// the session, while there is a credit, or in free play. Continue goes on to
+// the game's own map vote (spec 3: three courses and a random one); a race
+// is a credit for each of the cabinet's players, nothing in free play. Quit,
+// or no answer in 10 s: the title. A coin inserted meanwhile counts.
+//
+
+static boolean K_ArcadeContinueInput(INT32 ch);
+static void K_ArcadeDrawContinue(void);
+
+static menuitem_t ARCADE_ContinueMenu[] =
+{
+	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0},
+};
+
+static menu_t ARCADE_ContinueDef = {
+	sizeof (ARCADE_ContinueMenu) / sizeof (menuitem_t),
+	NULL,
+	0,
+	ARCADE_ContinueMenu,
+	0, 0,
+	0, 0,
+	MBF_CANTRESTORE,
+	NULL,
+	1, 5,
+	K_ArcadeDrawContinue,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	K_ArcadeContinueInput
+};
+
+// A cabinet that joined another's game on the LAN: the host's server picks
+// what comes next (the next map is the server's, G_GetNextMap).
+static boolean K_ArcadeFollowsHost(void)
+{
+	return (netgame && !server);
+}
+
+static UINT8 K_ArcadeLocalPlayers(void)
+{
+	return (UINT8)min(splitscreen + 1, MAXSPLITSCREENPLAYERS);
+}
+
+static UINT8 K_ArcadeContinueCost(void)
+{
+	return arcade.freeplay ? 0 : K_ArcadeLocalPlayers();
+}
+
+static boolean K_ArcadeCanContinue(void)
+{
+	return (arcade.freeplay || arcade.credits >= K_ArcadeContinueCost());
+}
+
+// Over the round's end (its intermission over): the question, as the
+// session's other screens open (K_ArcadeEnterMenus), the game kept as it is.
+static void K_ArcadeOpenContinue(void)
+{
+	UINT8 i;
+
+	G_ResetAllDeviceGameKeyDown();
+	memset(menucmd, 0, sizeof menucmd);
+	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+		menucmd[i].delay = MENUDELAYTIME;
+
+	arcade.continuing = CONTINUE_ASKING;
+	arcade.continuepos = 0;
+
+	// Its timer starts anew each round (K_ArcadeMenuTicker starts a stage's
+	// timer when the stage changes).
+	arcade.stage = STAGE_NONE;
+
+	restoreMenu = NULL;
+	menuactive = true;
+	currentMenu = &ARCADE_ContinueDef;
+	ARCADE_ContinueDef.lastOn = 0;
+	M_SetupNextMenu(&ARCADE_ContinueDef, true);
+
+	CONS_Printf("arcade: continue or quit? (%s)\n",
+		K_ArcadeFollowsHost() ? "the host's game goes on without waiting" : "the game waits");
+}
+
+static void K_ArcadeCloseContinue(void)
+{
+	if (menuactive && currentMenu == &ARCADE_ContinueDef)
+		M_ClearMenusNoTitle(false);
+}
+
+static void K_ArcadeContinueChoose(boolean go)
+{
+	if (go)
+	{
+		const UINT8 cost = K_ArcadeContinueCost();
+
+		if (!K_ArcadeCanContinue())
+		{
+			S_StartSound(NULL, sfx_s3kb2);
+			return;
+		}
+
+		if (cost > 0)
+		{
+			arcade.credits -= cost;
+			K_ArcadeSaveDat();
+		}
+
+		S_StartSound(NULL, sfx_s3k63);
+		CONS_Printf("arcade: continue (%u credit%s)\n", (unsigned)cost, (cost == 1) ? "" : "s");
+		K_ArcadeCloseContinue();
+
+		if (K_ArcadeFollowsHost())
+		{
+			arcade.continuing = CONTINUE_NONE;
+			return;
+		}
+
+		// On to the vote: G_AfterIntermission, where the round stopped.
+		arcade.continuing = CONTINUE_YES;
+		G_AfterIntermission();
+		return;
+	}
+
+	CONS_Printf("arcade: quit\n");
+	K_ArcadeCloseContinue();
+	arcade.continuing = CONTINUE_NONE;
+
+	// The game's own way out (its pause menu's Exit Game): the netgame left
+	// (the host's ends for all), then the title (K_ArcadeRefusesMenu).
+	COM_BufAddText("exitgame\n");
+}
+
+// No answer: the title. A cabinet that joined follows its host.
+static void K_ArcadeContinueTimeUp(void)
+{
+	if (K_ArcadeFollowsHost())
+	{
+		CONS_Printf("arcade: no answer, this cabinet follows its host\n");
+		K_ArcadeCloseContinue();
+		arcade.continuing = CONTINUE_NONE;
+		return;
+	}
+
+	CONS_Printf("arcade: no answer\n");
+	K_ArcadeContinueChoose(false);
+}
+
+boolean K_ArcadeAsksContinue(void)
+{
+	// After a vote, G_AfterIntermission goes on to its map. The Grand Prix
+	// and the Time Attack have their own ends.
+	if (!K_ArcadeInSession() || gamestate == GS_VOTING || grandprixinfo.gp
+		|| modeattacking != ATTACKING_NONE || (gametype != GT_RACE && gametype != GT_BATTLE))
+		return false;
+
+	if (arcade.continuing == CONTINUE_YES)
+	{
+		// Answered: the vote, as the game's own advancemap 3 gives it.
+		arcade.continuing = CONTINUE_NONE;
+		if (server)
+			nextmapoverride = NEXTMAP_VOTING + 1;
+		return false;
+	}
+
+	if (arcade.continuing == CONTINUE_ASKING)
+		return !K_ArcadeFollowsHost();
+
+	K_ArcadeOpenContinue();
+	return !K_ArcadeFollowsHost();
+}
+
+static boolean K_ArcadeContinueInput(INT32 ch)
+{
+	const UINT8 n = K_ArcadeLocalPlayers();
+	UINT8 i;
+
+	(void)ch;
+
+	// Any of the cabinet's players moves the one cursor, and answers.
+	for (i = 0; i < n; i++)
+	{
+		if (menucmd[i].delay > 0)
+			continue;
+
+		if (menucmd[i].dpad_ud != 0)
+		{
+			arcade.continuepos ^= 1;
+			S_StartSound(NULL, sfx_s3k5b);
+			M_SetMenuDelay(i);
+		}
+		else if (M_MenuConfirmPressed(i) || M_MenuButtonPressed(i, MBT_START))
+		{
+			M_SetMenuDelay(i);
+			K_ArcadeContinueChoose(arcade.continuepos == 0);
+			return true;
+		}
+	}
+
+	return true;
+}
+
+static void K_ArcadeDrawContinue(void)
+{
+	const INT32 boxw = 200, boxh = 92;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 54;
+	const boolean can = K_ArcadeCanContinue();
+	const UINT8 cost = K_ArcadeContinueCost();
+	UINT8 i;
+
+	// The round's screen is gone (Y_EndIntermission): a black one.
+	V_DrawFill(0, 0, BASEVIDWIDTH, BASEVIDHEIGHT, 31);
+
+	V_DrawFill(x, y, boxw, boxh, 159);
+	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 8, V_YELLOWMAP, "CONTINUE?");
+
+	for (i = 0; i < 2; i++)
+	{
+		const INT32 ly = y + 32 + i*16;
+		INT32 f = (arcade.continuepos == i) ? V_YELLOWMAP : 0;
+
+		if (i == 0 && !can)
+			f = V_GRAYMAP;
+
+		if (arcade.continuepos == i)
+			V_DrawThinString(x + 22, ly, f, ">");
+
+		V_DrawThinString(x + 32, ly, f, (i == 0) ? "CONTINUE" : "QUIT");
+
+		if (i == 0)
+		{
+			V_DrawRightAlignedThinString(x + boxw - 16, ly, f,
+				(cost == 0) ? "FREE PLAY"
+				: va("%u CREDIT%s", (unsigned)cost, (cost == 1) ? "" : "S"));
+		}
+	}
+
+	if (!can)
+	{
+		if (K_ArcadeBlinkOn())
+			V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 14, V_YELLOWMAP, "INSERT COIN");
+	}
+	else if (K_ArcadeFollowsHost())
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 14, V_GRAYMAP, "THE HOST PICKS WHAT COMES NEXT");
+}
+
+//
 // The rules over the game's menus
 //
 
@@ -1807,6 +2078,8 @@ static arcadestage_t K_ArcadeStageOf(const menu_t *m)
 		return STAGE_MODE;
 	if (m == &PLAY_CupSelectDef || m == &PLAY_LevelSelectDef || m == &PLAY_TimeAttackDef)
 		return STAGE_COURSE;
+	if (m == &ARCADE_ContinueDef)
+		return STAGE_CONTINUE;
 	return STAGE_NONE;
 }
 
@@ -1818,6 +2091,7 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 		case STAGE_LAN: return ARCADE_LANTIME;
 		case STAGE_MODE: return ARCADE_MODETIME;
 		case STAGE_COURSE: return ARCADE_COURSETIME;
+		case STAGE_CONTINUE: return ARCADE_CONTINUETIME;
 		default: return 0;
 	}
 }
@@ -1836,6 +2110,17 @@ void K_ArcadeMenuTicker(void)
 	stage = K_ArcadeStageOf(currentMenu);
 	if (stage == STAGE_NONE)
 		return;
+
+	// A cabinet that joined: its host's vote or race has begun, its
+	// question is over (it stays in the game).
+	if (stage == STAGE_CONTINUE && K_ArcadeFollowsHost()
+		&& gamestate != GS_INTERMISSION && gamestate != GS_WAITINGPLAYERS)
+	{
+		CONS_Printf("arcade: the host went on, this cabinet with it\n");
+		K_ArcadeCloseContinue();
+		arcade.continuing = CONTINUE_NONE;
+		return;
+	}
 
 	// A new stage starts its timer. The cup, the course and the time attack
 	// screen are one stage, one timer.
@@ -1882,6 +2167,10 @@ void K_ArcadeMenuTicker(void)
 				menucmd[0].buttons |= MBT_A;
 				menucmd[0].buttonsHeld &= ~MBT_A;
 			}
+			break;
+
+		case STAGE_CONTINUE:
+			K_ArcadeContinueTimeUp();
 			break;
 
 		default:
@@ -2234,9 +2523,11 @@ void K_ArcadeDrawer(void)
 				va("%u", (unsigned)((arcade.stageleft + TICRATE - 1) / TICRATE)));
 		}
 
-		// The credits, while the players join.
-		if (arcade.phase == ARCADE_FLOW && arcade.stage == STAGE_CHARS
-			&& currentMenu == &PLAY_CharSelectDef)
+		// The credits, while the players join, and while they choose to
+		// continue.
+		if (arcade.phase == ARCADE_FLOW
+			&& ((arcade.stage == STAGE_CHARS && currentMenu == &PLAY_CharSelectDef)
+			|| currentMenu == &ARCADE_ContinueDef))
 			K_ArcadeDrawCredits();
 		return;
 	}

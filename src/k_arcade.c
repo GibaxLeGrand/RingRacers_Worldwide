@@ -60,6 +60,7 @@
 #define ARCADE_CONTROLSTIME (15*TICRATE) // each player's gamepad layout (Gibax, 2026-12-13)
 #define ARCADE_LANTIME (30*TICRATE)
 #define ARCADE_MODETIME (20*TICRATE)
+#define ARCADE_GPLEVELTIME (15*TICRATE) // a Grand Prix's level (Gibax, 2026-12-13)
 #define ARCADE_COURSETIME (30*TICRATE)
 
 // After a Match Race or Battle round, continue or quit (Gibax, 2026-12-10).
@@ -138,6 +139,7 @@ typedef enum
 	STAGE_CONTROLS, // each player's gamepad layout
 	STAGE_LAN,    // the wait for the other cabinets on the LAN
 	STAGE_MODE,   // the vote on the mode
+	STAGE_GPLEVEL, // a Grand Prix's level: its bots, and its XP
 	STAGE_COURSE, // the game's cup, course and time attack screens
 	STAGE_CONTINUE, // after a round: continue, or quit
 } arcadestage_t;
@@ -205,6 +207,11 @@ static struct
 	tic_t stageleft;
 	UINT8 modepos[MAXSPLITSCREENPLAYERS];
 	boolean modevoted[MAXSPLITSCREENPLAYERS];
+
+	// The Grand Prix's level (0 to ARCADE_GPLEVELS-1), and the mode vote's
+	// item that starts it.
+	UINT8 gplevel;
+	UINT8 gpwinner;
 
 	// Each player's gamepad layout, and whether they chose it.
 	UINT8 layoutpos[MAXSPLITSCREENPLAYERS];
@@ -1052,6 +1059,53 @@ static boolean K_ArcadeInSession(void)
 	return (arcade.active && arcade.phase == ARCADE_FLOW && !demo.playback);
 }
 
+// A Grand Prix's levels (Gibax, 2026-12-13): its bots only, the speed stays
+// Gear 2 (spec 3), and an XP multiplier, in halves. The game's three bot
+// starts (K_BotStartingDifficulty: 3, 6, 9), then its Master bots (all at
+// MAX, never raised: grandprixinfo.masterbots).
+#define ARCADE_GPLEVELS 4
+
+static const struct
+{
+	const char *name;
+	const char *bots;
+	const char *times;
+	UINT8 halves;
+} arcade_gplevels[ARCADE_GPLEVELS] = {
+	{"LV.1", "EASY BOTS",   "XP x1",   2},
+	{"LV.2", "NORMAL BOTS", "XP x1.5", 3},
+	{"LV.3", "HARD BOTS",   "XP x2",   4},
+	{"LV.4", "MASTER BOTS", "XP x3",   6},
+};
+
+static UINT32 K_ArcadeGrandPrixXP(UINT32 xp)
+{
+	const UINT8 lv = (arcade.gplevel < ARCADE_GPLEVELS) ? arcade.gplevel : 0;
+	return (xp * arcade_gplevels[lv].halves) / 2;
+}
+
+// M_StartCup, the Grand Prix just set up from the menu's dummies: the
+// arcade's speed, and its Master bots.
+void K_ArcadeGrandPrixStart(void)
+{
+	if (!K_ArcadeInSession())
+		return;
+
+	grandprixinfo.gamespeed = KARTSPEED_NORMAL;
+	grandprixinfo.masterbots = (arcade.gplevel == ARCADE_GPLEVELS - 1);
+}
+
+// K_BotStartingDifficulty: the bots start from the level, not the speed.
+// The arcade's Grand Prix is this cabinet's alone (not over the LAN): the
+// level is read here, on the one machine that plays it.
+SINT8 K_ArcadeGrandPrixBots(SINT8 speed)
+{
+	if (!K_ArcadeInSession() || !grandprixinfo.gp)
+		return speed;
+
+	return (SINT8)min(arcade.gplevel, KARTSPEED_HARD);
+}
+
 void K_ArcadeRoundEnd(void)
 {
 	UINT32 xp = 0;
@@ -1132,6 +1186,9 @@ void K_ArcadeRoundEnd(void)
 		}
 	}
 
+	if (grandprixinfo.gp)
+		xp = K_ArcadeGrandPrixXP(xp);
+
 	CONS_Printf("arcade: +%u XP for the race (%u of this cabinet's players finished)\n",
 		(unsigned)xp, (unsigned)finished);
 	K_ArcadeAddXP(xp);
@@ -1154,6 +1211,8 @@ void K_ArcadeGrandPrixEnd(void)
 
 	if (grandprixinfo.rank.specialWon)
 		xp += ARCADE_XP_EMERALD;
+
+	xp = K_ArcadeGrandPrixXP(xp);
 
 	CONS_Printf("arcade: +%u XP for the Grand Prix (place %u%s)\n", (unsigned)xp,
 		(unsigned)grandprixinfo.rank.position, grandprixinfo.rank.specialWon ? ", the emerald" : "");
@@ -1323,6 +1382,7 @@ static void K_ArcadeClearSession(void)
 	arcade.votepending = false;
 	arcade.attacking = false;
 	arcade.attackleft = 0;
+	arcade.gplevel = 1; // the bots the arcade's Grand Prix had before its levels
 }
 
 static void K_ArcadeToTitle(void)
@@ -1546,6 +1606,7 @@ static void K_ArcadeStartSession(INT32 device)
 
 static boolean K_ArcadeModeInput(INT32 ch);
 static void K_ArcadeDrawModeVote(void);
+static void K_ArcadeOpenGpLevel(void);
 
 // The modes, as the game's own menus start them (play-local-1.c,
 // play-local-race-1.c): M_LevelSelectInit reads mvar1 (0 match, 1 time
@@ -1729,6 +1790,15 @@ static void K_ArcadeModeResolve(void)
 		return;
 	}
 
+	// Grand Prix: its level first (Gibax, 2026-12-13), then the game's cup
+	// screen.
+	if (ARCADE_ModeMenu[winner].mvar1 == 2)
+	{
+		arcade.gpwinner = winner;
+		K_ArcadeOpenGpLevel();
+		return;
+	}
+
 	ARCADE_ModeMenu[winner].itemaction.routine(0);
 
 	// The LAN's host: Match Race and Battle are its netgame, as the game's
@@ -1801,6 +1871,119 @@ static void K_ArcadeDrawModeVote(void)
 			va("P%u  %s%s", (unsigned)(i + 1), ARCADE_ModeMenu[pos].text,
 				arcade.modevoted[i] ? "  OK" : ""));
 	}
+}
+
+//
+// A Grand Prix's level (Gibax, 2026-12-13): chosen once the Grand Prix has
+// won the vote, before its cup. One cursor, which any player of the cabinet
+// moves and confirms; the time up, the level under it.
+//
+
+static boolean K_ArcadeGpLevelInput(INT32 ch);
+static void K_ArcadeDrawGpLevel(void);
+
+static menuitem_t ARCADE_GpLevelMenu[] =
+{
+	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0},
+};
+
+static menu_t ARCADE_GpLevelDef = {
+	sizeof (ARCADE_GpLevelMenu) / sizeof (menuitem_t),
+	NULL,
+	0,
+	ARCADE_GpLevelMenu,
+	0, 0,
+	0, 0,
+	MBF_CANTRESTORE,
+	NULL,
+	1, 5,
+	K_ArcadeDrawGpLevel,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	K_ArcadeGpLevelInput
+};
+
+static void K_ArcadeOpenGpLevel(void)
+{
+	UINT8 i;
+
+	// The presses that voted do not choose here.
+	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+		menucmd[i].delay = MENUDELAYTIME;
+
+	ARCADE_GpLevelDef.lastOn = 0;
+	M_SetupNextMenu(&ARCADE_GpLevelDef, false);
+}
+
+// The level chosen: the Grand Prix starts as the vote would have started it
+// (M_LevelSelectInit reads the mode's item, under the vote's menu).
+static void K_ArcadeGpLevelDone(void)
+{
+	const UINT8 lv = (arcade.gplevel < ARCADE_GPLEVELS) ? arcade.gplevel : 0;
+
+	CONS_Printf("arcade: Grand Prix, %s (%s, %s)\n", arcade_gplevels[lv].name,
+		arcade_gplevels[lv].bots, arcade_gplevels[lv].times);
+
+	currentMenu = &ARCADE_ModeDef;
+	itemOn = arcade.gpwinner;
+	ARCADE_ModeMenu[arcade.gpwinner].itemaction.routine(0);
+}
+
+static boolean K_ArcadeGpLevelInput(INT32 ch)
+{
+	UINT8 i;
+
+	(void)ch;
+
+	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		if (menucmd[i].delay > 0)
+			continue;
+
+		if (menucmd[i].dpad_ud != 0)
+		{
+			arcade.gplevel = (UINT8)((arcade.gplevel + ARCADE_GPLEVELS
+				+ ((menucmd[i].dpad_ud > 0) ? 1 : -1)) % ARCADE_GPLEVELS);
+			S_StartSound(NULL, sfx_s3k5b);
+			M_SetMenuDelay(i);
+		}
+		else if (M_MenuConfirmPressed(i) || M_MenuButtonPressed(i, MBT_START))
+		{
+			S_StartSound(NULL, sfx_s3k63);
+			M_SetMenuDelay(i);
+			arcade.stageleft = 0; // the ticker starts the Grand Prix
+			break;
+		}
+	}
+
+	return true;
+}
+
+static void K_ArcadeDrawGpLevel(void)
+{
+	const INT32 boxw = 220, boxh = 112;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 44;
+	UINT8 i;
+
+	V_DrawFill(x, y, boxw, boxh, 159);
+	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, V_YELLOWMAP, "GRAND PRIX LEVEL");
+
+	for (i = 0; i < ARCADE_GPLEVELS; i++)
+	{
+		const INT32 ly = y + 30 + i*16;
+		const INT32 hl = (i == arcade.gplevel) ? V_YELLOWMAP : 0;
+
+		if (i == arcade.gplevel)
+			V_DrawThinString(x + 10, ly, hl, ">");
+		V_DrawThinString(x + 20, ly, hl, arcade_gplevels[i].name);
+		V_DrawThinString(x + 56, ly, hl, arcade_gplevels[i].bots);
+		V_DrawRightAlignedThinString(x + boxw - 12, ly, hl, arcade_gplevels[i].times);
+	}
+
+	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_GRAYMAP,
+		"UP / DOWN: CHOOSE   A: GO   (SPEED: GEAR 2)");
 }
 
 //
@@ -2551,6 +2734,8 @@ static arcadestage_t K_ArcadeStageOf(const menu_t *m)
 		return STAGE_LAN;
 	if (m == &ARCADE_ModeDef)
 		return STAGE_MODE;
+	if (m == &ARCADE_GpLevelDef)
+		return STAGE_GPLEVEL;
 	if (m == &PLAY_CupSelectDef || m == &PLAY_LevelSelectDef || m == &PLAY_TimeAttackDef)
 		return STAGE_COURSE;
 	if (m == &ARCADE_ContinueDef)
@@ -2566,6 +2751,7 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 		case STAGE_CONTROLS: return ARCADE_CONTROLSTIME;
 		case STAGE_LAN: return ARCADE_LANTIME;
 		case STAGE_MODE: return ARCADE_MODETIME;
+		case STAGE_GPLEVEL: return ARCADE_GPLEVELTIME;
 		case STAGE_COURSE: return ARCADE_COURSETIME;
 		case STAGE_CONTINUE: return ARCADE_CONTINUETIME;
 		default: return 0;
@@ -2649,6 +2835,12 @@ void K_ArcadeMenuTicker(void)
 		case STAGE_MODE:
 			// Once; again a second later if the mode's screen is still there.
 			K_ArcadeModeResolve();
+			arcade.stageleft = TICRATE;
+			break;
+
+		case STAGE_GPLEVEL:
+			// Once; again a second later if the screen is still there.
+			K_ArcadeGpLevelDone();
 			arcade.stageleft = TICRATE;
 			break;
 

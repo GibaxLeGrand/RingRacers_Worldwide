@@ -71,6 +71,9 @@ static void M_StartCup(UINT8 entry)
 		grandprixinfo.gamespeed = min(KARTSPEED_HARD, cv_dummygpdifficulty.value);
 		grandprixinfo.masterbots = (cv_dummygpdifficulty.value == 3);
 
+		// WORLDWIDE: the arcade's Grand Prix levels (k_arcade.c).
+		K_ArcadeGrandPrixStart();
+
 		grandprixinfo.gp = true;
 		grandprixinfo.initalize = true;
 		grandprixinfo.cup = levellist.levelsearch.cup;

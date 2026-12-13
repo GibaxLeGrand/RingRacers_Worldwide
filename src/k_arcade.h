@@ -131,6 +131,12 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player);
     hold it: its host's server decides what comes next. */
 boolean K_ArcadeAsksContinue(void);
 
+// A Grand Prix's level (Gibax, 2026-12-13): its speed and Master bots, once
+// M_StartCup has set it up; the bots' starting level, from the level and not
+// the speed (K_BotStartingDifficulty).
+void K_ArcadeGrandPrixStart(void);
+SINT8 K_ArcadeGrandPrixBots(SINT8 speed);
+
 // After a Match Race's map vote, before its race loads (G_AfterIntermission):
 // the host sets the race's bots from the cabinet's settings.
 void K_ArcadeRoundBots(void);

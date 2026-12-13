@@ -26,6 +26,7 @@
 #include "p_local.h"
 #include "r_things.h"
 #include "lua_hook.h"
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeGrandPrixBots
 
 struct grandprixinfo grandprixinfo;
 
@@ -36,6 +37,10 @@ struct grandprixinfo grandprixinfo;
 --------------------------------------------------*/
 UINT8 K_BotStartingDifficulty(SINT8 value)
 {
+	// WORLDWIDE: the arcade's Grand Prix levels set its bots, not its speed
+	// (k_arcade.c).
+	value = K_ArcadeGrandPrixBots(value);
+
 	// startingdifficulty: Easy = 3, Normal = 6, Hard = 9
 	SINT8 difficulty = (value + 1) * 3;
 

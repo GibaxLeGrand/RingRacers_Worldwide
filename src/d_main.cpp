@@ -1991,6 +1991,7 @@ void D_SRB2Main(void)
 
 	CONS_Printf("R_InitSkins()...\n");
 	R_InitSkins(); // ditto
+	K_ArcadeSkinsLoaded(); // WORLDWIDE: the arcade's character unlocks, now that there are characters
 	CON_SetLoadingProgress(LOADED_INITSKINS);
 
 	CONS_Printf("R_Init(): Init SRB2 refresh daemon.\n");

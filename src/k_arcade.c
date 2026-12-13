@@ -806,9 +806,13 @@ static boolean K_ArcadeOwnsUnlockable(unlockable_t *unlock)
 // The game reads its unlocks from gamedata: while the mode is on, they are
 // the machine's. The game's own are not lost -- gamedata is never written
 // while the mode is on, and the game reads it again when it next starts.
+//
+// The characters it owns are counted in the log (I_OutputMsg: not on the
+// screen), out of those the game has loaded, so that a test can see them.
 static void K_ArcadeApplyUnlocks(void)
 {
 	UINT16 i;
+	unsigned characters = 0;
 
 	if (gamedata == NULL)
 		return;
@@ -817,10 +821,28 @@ static void K_ArcadeApplyUnlocks(void)
 	{
 		gamedata->unlocked[i] = K_ArcadeOwnsUnlockable(&unlockables[i]);
 		gamedata->unlockpending[i] = false;
+
+		if (gamedata->unlocked[i] && unlockables[i].type == SECRET_SKIN)
+			characters++;
 	}
 
 	// No first boot.
 	gamedata->gonerlevel = GDGONER_DONE;
+
+	I_OutputMsg("arcade: unlocks applied, %u locked character%s owned, %d character%s loaded\n",
+		characters, (characters == 1) ? "" : "s", (int)numskins, (numskins == 1) ? "" : "s");
+}
+
+// The game loads its characters after the arcade starts (d_main.cpp:
+// R_InitSkins comes after K_ArcadeInit), so a start with -arcade applied the
+// unlocks with no character loaded yet: none of the characters to unlock
+// was owned, until a level or a new follower applied them again (Gibax,
+// 2026-12-13: "ca met pas les persos debloques au 1er lancement"). They are
+// applied again once the characters are loaded.
+void K_ArcadeSkinsLoaded(void)
+{
+	if (arcade.active)
+		K_ArcadeApplyUnlocks();
 }
 
 //

@@ -52,6 +52,10 @@ extern "C" {
 /** Reads arcade.ini and arcade.dat; turns the mode on if -arcade was given. */
 void K_ArcadeInit(void);
 
+/** The game's characters are loaded: the arcade's unlocks applied again, for
+  * a start with -arcade, which applied them before (k_arcade.c). */
+void K_ArcadeSkinsLoaded(void);
+
 /** Whether the arcade mode is on. */
 boolean K_ArcadeActive(void);
 

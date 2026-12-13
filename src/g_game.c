@@ -637,7 +637,12 @@ static void G_UpdateRecordReplays(void)
 			if (!FIL_FileExists(bestdemo) || G_CmpDemoTime(bestdemo, lastdemo) & 1)
 			{ // Better time, save this demo.
 				if (FIL_FileExists(bestdemo))
+				{
 					remove(bestdemo);
+
+					// WORLDWIDE: a ghost beaten, in the arcade mode (k_arcade.c).
+					K_ArcadeTimeRecordBeaten();
+				}
 				FIL_WriteFile(bestdemo, buf, len);
 				CONS_Printf("\x83%s\x80 %s '%s'\n", M_GetText("NEW RECORD TIME!"), M_GetText("Saved replay as"), bestdemo);
 			}

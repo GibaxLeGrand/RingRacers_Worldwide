@@ -835,6 +835,7 @@ static const char *const arcade_poolcups[NUMARCADESTATES] = {
 #define ARCADE_XP_GP1 500
 #define ARCADE_XP_EMERALD 1000
 #define ARCADE_XP_HOUR 100
+#define ARCADE_XP_GHOST 250 // a Time Trial's ghost beaten (spec 5.2; Gibax, 2026-12-13)
 
 // The game's grades are E to S where the spec has D to A: E gives nothing,
 // S as much as A (to be confirmed).
@@ -1351,6 +1352,19 @@ boolean K_ArcadeAttackAgain(void)
 	// The game's own retry (the pause menu's, the Quick Retry's).
 	M_TryAgain(0);
 	return true;
+}
+
+// A Time Attack run beat the map's best time with this character (the
+// game's NEW RECORD TIME!, G_UpdateRecordReplays), over a best that was
+// there: its ghost, this cabinet's or a player's (spec 5.2). A first time
+// on a map, with nothing to beat, is a record but no ghost beaten.
+void K_ArcadeTimeRecordBeaten(void)
+{
+	if (!K_ArcadeInSession() || !arcade.attacking)
+		return;
+
+	CONS_Printf("arcade: Time Attack, a ghost beaten: +%u XP\n", (unsigned)ARCADE_XP_GHOST);
+	K_ArcadeAddXP(ARCADE_XP_GHOST);
 }
 
 boolean K_ArcadeAllowsRetry(void)

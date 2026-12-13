@@ -135,6 +135,10 @@ boolean K_ArcadeAsksContinue(void);
 // M_StartCup has set it up; the bots' starting level, from the level and not
 // the speed (K_BotStartingDifficulty).
 void K_ArcadeGrandPrixStart(void);
+
+// A Time Attack run beat a best time that was there (G_UpdateRecordReplays):
+// the arcade's bonus XP for a ghost beaten.
+void K_ArcadeTimeRecordBeaten(void);
 SINT8 K_ArcadeGrandPrixBots(SINT8 speed);
 
 // After a Match Race's map vote, before its race loads (G_AfterIntermission):

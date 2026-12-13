@@ -2748,6 +2748,7 @@ static void Got_ArcadeCmd(const UINT8 **cp, INT32 playernum)
 typedef enum
 {
 	LAYOUT_STANDARD, // the game's: A gas, X brake, LT item, RT drift
+	LAYOUT_STANDARD2, // A gas, X brake, LB item, RB drift (Gibax, 2026-12-13)
 	LAYOUT_TRIGGERS, // RT gas, X brake, A item, LT drift
 	LAYOUT_BUMPERS,  // A gas, X brake, B item, LB or RB drift
 	NUMLAYOUTS
@@ -2759,6 +2760,7 @@ static const struct
 	const char *lines[4];
 } arcade_layouts[NUMLAYOUTS] = {
 	{"STANDARD", {"A  GAS", "X  BRAKE", "LT ITEM", "RT DRIFT"}},
+	{"STANDARD 2", {"A  GAS", "X  BRAKE", "LB ITEM", "RB DRIFT"}},
 	{"TRIGGERS", {"RT GAS", "X  BRAKE", "A  ITEM", "LT DRIFT"}},
 	{"BUMPERS",  {"A  GAS", "X  BRAKE", "B  ITEM", "LB/RB DRIFT"}},
 };
@@ -2772,6 +2774,14 @@ static void K_ArcadeLayoutControls(UINT8 layout, INT32 (*c)[MAXINPUTMAPPING])
 
 	switch ((arcadelayout_t)layout)
 	{
+		case LAYOUT_STANDARD2:
+			// The game's, its triggers and shoulder buttons swapped.
+			c[gc_item][1] = ARCADE_PAD_LB;
+			c[gc_drift][1] = ARCADE_PAD_RB;
+			c[gc_bail][1] = ARCADE_PAD_LT;  // LB is the item's
+			c[gc_vote][1] = ARCADE_PAD_RT;  // RB is the drift's
+			break;
+
 		case LAYOUT_TRIGGERS:
 			c[gc_accel][1] = ARCADE_PAD_RT;
 			c[gc_drift][1] = ARCADE_PAD_LT;

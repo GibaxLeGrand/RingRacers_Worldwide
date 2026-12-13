@@ -1354,6 +1354,47 @@ static void K_ArcadeTimerLog(size_t n, const player_t *player, const char *what)
 		(player->arcadetimer > 99 * ARCADE_TIMERSECOND) ? " (99 shown)" : "");
 }
 
+// Hidden Palace (Gibax, 2026-12-14: "tu garde l'unlock si tu vas UNE fois, et
+// tu offres un bonus de 1000 XP"). The game unlocks it -- its unlockable 761,
+// LEAP OF FAITH -- for a Grand Prix that finds it and finishes it; the
+// arcade owns maps from its own list, which only level 83 fills. A player of
+// this cabinet who starts a race there keeps it: the map joins the machine's
+// list, and the machine's XP gets 1000, the one time.
+#define ARCADE_HIDDENPALACE "RR_HIDDENPALACE"
+#define ARCADE_XP_HIDDENPALACE 1000
+
+static void K_ArcadeHiddenPalace(const player_t *player)
+{
+	const INT32 m = gamemap - 1;
+	UINT16 u;
+
+	if (m < 0 || m >= nummapheaders || mapheaderinfo[m] == NULL
+		|| mapheaderinfo[m]->lumpname == NULL
+		|| stricmp(mapheaderinfo[m]->lumpname, ARCADE_HIDDENPALACE)
+		|| !P_IsMachineLocalPlayer(player)
+		|| K_ArcadeOwns(OWN_MAPS, ARCADE_HIDDENPALACE))
+		return;
+
+	for (u = 0; u < MAXUNLOCKABLES; u++)
+	{
+		const char *name = NULL;
+		if (K_ArcadeListOf(&unlockables[u], &name) == OWN_MAPS
+			&& name != NULL && !stricmp(name, ARCADE_HIDDENPALACE))
+			break;
+	}
+
+	if (u == MAXUNLOCKABLES)
+	{
+		CONS_Alert(CONS_WARNING, "arcade: %s is no unlockable of the game's, not kept\n", ARCADE_HIDDENPALACE);
+		return;
+	}
+
+	K_ArcadeGrant(u, NULL, 0);
+	K_ArcadeApplyUnlocks();
+	CONS_Printf("arcade: Hidden Palace found, kept for good: +%u XP\n", (unsigned)ARCADE_XP_HIDDENPALACE);
+	K_ArcadeAddXP(ARCADE_XP_HIDDENPALACE);
+}
+
 void K_ArcadeRaceTimerThink(player_t *player)
 {
 	const size_t n = (size_t)(player - players);
@@ -1380,7 +1421,10 @@ void K_ArcadeRaceTimerThink(player_t *player)
 		return;
 
 	if (leveltime == starttime)
+	{
 		K_ArcadeTimerLog(n, player, "the start");
+		K_ArcadeHiddenPalace(player);
+	}
 
 	// No timer yet after the start (a player who came in later, a reborn
 	// that cleared it): the start's. One that ran out is a time over above.

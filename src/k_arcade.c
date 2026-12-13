@@ -1275,17 +1275,18 @@ static void K_ArcadeUptime(void)
 // netvar arcade_checkpoint), and the timer goes past 99 with them; it shows 99 at most,
 // until it is back under (98, 97...). Then, 99 being too easy to keep: 60
 // at the start, and one of its seconds every 1.1 real seconds (the spec's
-// 1.2 before). A checkpoint is the game's grading point: each checkpoint
-// of the lap and its line (K_CheckpointCrossAward).
+// 1.2 before), then every real second (1.0). A checkpoint is the game's
+// grading point: each checkpoint of the lap and its line
+// (K_CheckpointCrossAward).
 //
 // The timer is in the player (arcadetimer, arcadepoints), in the net save:
 // a LAN race's cabinets all count every player's, a cabinet that joins gets
 // them, and a rollback puts them back with the rest (Gibax, 2026-12-13: the
 // timer in Match Race too, and in its duels; a Match Race is a netgame).
-// It counts half tics: 1.1 s is 38.5 tics.
+// It counts half tics (1.1 s was 38.5 tics); a second is 70 of them.
 //
 
-#define ARCADE_TIMERSECOND (TICRATE * 11 / 5) // 77 half tics: 1.1 s
+#define ARCADE_TIMERSECOND (TICRATE * 2) // 70 half tics: 1.0 s
 #define ARCADE_TIMERSTARTSECONDS 60
 #define ARCADE_TIMERSTART (ARCADE_TIMERSTARTSECONDS * ARCADE_TIMERSECOND)
 

@@ -7646,7 +7646,18 @@ static void K_drawArcadeRaceTimer(void)
 	const INT32 secs = K_ArcadeRaceTimerSeconds(stplyr);
 
 	if (secs < 0)
+	{
+		// The Time Attack's time on its map, M:SS in the menu font (the
+		// gamemode font has no colon), red from 30 s down.
+		const INT32 left = K_ArcadeAttackSecondsLeft();
+
+		if (left >= 0)
+		{
+			V_DrawCenteredMenuString(BASEVIDWIDTH/2, 4, V_SNAPTOTOP|V_HUDTRANS|((left <= 30) ? V_REDMAP : 0),
+				va("%d:%02d", (int)(left / 60), (int)(left % 60)));
+		}
 		return;
+	}
 
 	const INT32 splits = K_HudSplits();
 	const INT32 x = (splits > 1) ? BASEVIDWIDTH/4 : BASEVIDWIDTH/2;
@@ -8766,6 +8777,11 @@ void K_drawKartHUD(void)
 	if (modeattacking || freecam) // everything after here is MP and debug only
 	{
 		K_drawInput();
+
+		// WORLDWIDE: the arcade mode's Time Attack, its time on the map.
+		if (modeattacking)
+			K_drawArcadeRaceTimer();
+
 		goto debug;
 	}
 

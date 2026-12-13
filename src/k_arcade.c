@@ -63,6 +63,10 @@
 // After a Match Race or Battle round, continue or quit (Gibax, 2026-12-10).
 #define ARCADE_CONTINUETIME (10*TICRATE)
 
+// A Time Attack's time on its map, its runs and retries all in it (Gibax,
+// 2026-12-10).
+#define ARCADE_ATTACKTIME (5*60*TICRATE)
+
 // The defaults follow the usual arcade encoder layout: 1 and 2 start,
 // 5 and 6 coin, 9 service (F2 is the test switch's key in most emulators).
 #define ARCADE_DEFAULT_START "1, 2, ENTER, START BUTTON"
@@ -206,6 +210,10 @@ static struct
 	// buffer, and for which gametype.
 	boolean votepending;
 	INT16 votegametype;
+
+	// The Time Attack's time on its map, counted from its first run.
+	boolean attacking;
+	tic_t attackleft;
 
 	// A press of Start or Test on the title or during an attract demo, acted
 	// on by the title's ticker.
@@ -1143,9 +1151,18 @@ static boolean K_ArcadeTimerRuns(const player_t *player)
 		&& !modeattacking && !netgame && !player->bot && !player->spectator);
 }
 
+static void K_ArcadeAttackThink(player_t *player);
+
 void K_ArcadeRaceTimerThink(player_t *player)
 {
 	const size_t n = (size_t)(player - players);
+
+	// A Time Attack has its five minutes instead.
+	if (modeattacking != ATTACKING_NONE)
+	{
+		K_ArcadeAttackThink(player);
+		return;
+	}
 
 	if (n >= MAXPLAYERS || !K_ArcadeTimerRuns(player))
 		return;
@@ -1186,6 +1203,63 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 }
 
 //
+// The Time Attack (Gibax, 2026-12-10): five minutes on the map, from its
+// first run. In them, a run can be retried as often as the player likes, a
+// finished one too, and a run that ends starts the next one; when they are
+// up, the run at hand ends (the game's time over) and the game with it.
+//
+
+// The game tics of the Time Attack's own player; nothing in a demo.
+static void K_ArcadeAttackThink(player_t *player)
+{
+	if (!K_ArcadeInSession() || gamestate != GS_LEVEL
+		|| player != &players[g_localplayers[0]] || player->spectator)
+		return;
+
+	if (!arcade.attacking)
+	{
+		arcade.attacking = true;
+		arcade.attackleft = ARCADE_ATTACKTIME;
+		CONS_Printf("arcade: Time Attack, %u minutes on the map\n", (unsigned)(ARCADE_ATTACKTIME / (60*TICRATE)));
+	}
+
+	if (arcade.attackleft > 0 && --arcade.attackleft == 0)
+		CONS_Printf("arcade: Time Attack, the time on the map is up\n");
+
+	if (arcade.attackleft == 0 && !player->exiting && !(player->pflags & PF_NOCONTEST))
+		P_DoTimeOver(player);
+}
+
+boolean K_ArcadeAttackAgain(void)
+{
+	if (!K_ArcadeInSession() || !arcade.attacking || arcade.attackleft == 0
+		|| netgame || !Playing())
+		return false;
+
+	CONS_Printf("arcade: Time Attack, another run (%u s left)\n",
+		(unsigned)((arcade.attackleft + TICRATE - 1) / TICRATE));
+
+	// The game's own retry (the pause menu's, the Quick Retry's).
+	M_TryAgain(0);
+	return true;
+}
+
+boolean K_ArcadeAllowsRetry(void)
+{
+	// The game's blockreset keeps a new best time from a stray press; the
+	// arcade keeps no record (nothing of the game's data is written).
+	return (!arcade.attacking || arcade.attackleft > 0);
+}
+
+INT32 K_ArcadeAttackSecondsLeft(void)
+{
+	if (!K_ArcadeInSession() || !arcade.attacking || modeattacking == ATTACKING_NONE)
+		return -1;
+
+	return (INT32)((arcade.attackleft + TICRATE - 1) / TICRATE);
+}
+
+//
 // The mode
 //
 
@@ -1197,6 +1271,8 @@ static void K_ArcadeClearSession(void)
 	arcade.continuing = CONTINUE_NONE;
 	arcade.continuepos = 0;
 	arcade.votepending = false;
+	arcade.attacking = false;
+	arcade.attackleft = 0;
 }
 
 static void K_ArcadeToTitle(void)

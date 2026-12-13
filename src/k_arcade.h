@@ -131,6 +131,18 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player);
     hold it: its host's server decides what comes next. */
 boolean K_ArcadeAsksContinue(void);
 
+/** G_AfterIntermission, after a Time Attack run of the session: another
+    run, while the map's five minutes last. True when one starts. */
+boolean K_ArcadeAttackAgain(void);
+
+/** The game's Quick Retry in a Time Attack, in the arcade mode: any time in
+    the map's five minutes, a finished run too, never after them. */
+boolean K_ArcadeAllowsRetry(void);
+
+/** The Time Attack's time left on the map, in seconds, for the HUD; -1
+    when there is none. */
+INT32 K_ArcadeAttackSecondsLeft(void);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

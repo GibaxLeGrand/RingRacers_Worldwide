@@ -5134,6 +5134,11 @@ void G_AfterIntermission(void)
 
 	if (modeattacking) // End the run.
 	{
+		// WORLDWIDE: the arcade's Time Attack plays on while its five minutes
+		// last (k_arcade.c).
+		if (K_ArcadeAttackAgain())
+			return;
+
 		M_EndModeAttackRun();
 		return;
 	}

@@ -481,7 +481,9 @@ boolean M_Responder(event_t *ev)
 				// Quick Retry (Y in modeattacking)
 				if (modeattacking && G_PlayerInputDown(0, gc_bail, splitscreen + 1) == true)
 				{
-					if (!blockreset)
+					// WORLDWIDE: in the arcade mode, any time in the map's five
+					// minutes, a new best time too; never after them (k_arcade.c).
+					if (K_ArcadeActive() ? K_ArcadeAllowsRetry() : !blockreset)
 					{
 						M_TryAgain(0);
 						return true;

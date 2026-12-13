@@ -96,10 +96,11 @@ static const char arcade_default_ini[] =
 	"test_keys = " ARCADE_DEFAULT_TEST "\n"
 	"\n"
 	"# Match Race bots: off, or their level, 1 to 13 (13 is the game's MAX);\n"
-	"# how many race with the people; and whether they race too when several\n"
-	"# people do (yes or no).\n"
+	"# how many race in all, 2 to 16: the bots fill the places the people\n"
+	"# leave (8: 7 bots with one person, 6 with two...); and whether they\n"
+	"# race too when several people do (yes or no).\n"
 	"match_bots = off\n"
-	"match_bot_count = 7\n"
+	"match_players = 8\n"
 	"match_bots_together = yes\n"
 	"\n"
 	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
@@ -166,7 +167,7 @@ typedef enum
 	SERVICE_COINS,
 	SERVICE_CLEAR,
 	SERVICE_BOTS,
-	SERVICE_BOTCOUNT,
+	SERVICE_PLAYERS,
 	SERVICE_BOTSTOGETHER,
 	SERVICE_NORMAL,
 	SERVICE_QUIT,
@@ -198,7 +199,7 @@ static struct
 	boolean freeplay;
 	UINT8 coinspercredit;
 	UINT8 botlevel;        // Match Race bots: 0 none, else their level (1 to MAXBOTDIFFICULTY)
-	UINT8 botcount;        // how many, with the people
+	UINT8 players;         // how many race in all: the bots fill the places the people leave
 	boolean botstogether;  // and with several people too
 	UINT8 timercheckpoint; // the race timer's seconds for a checkpoint
 	arcadekeys_t start, coin, test;
@@ -564,11 +565,22 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: match_bots is off or 1 to %d, not \"%s\"\n", MAXBOTDIFFICULTY, value);
 	}
-	else if (!strcmp(k, "match_bot_count"))
+	else if (!strcmp(k, "match_players"))
 	{
 		const INT32 n = atoi(value);
+		if (n >= 2 && n <= MAXPLAYERS)
+			arcade.players = (UINT8)n;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: match_players is 2 to %d, not \"%s\"\n", MAXPLAYERS, value);
+	}
+	else if (!strcmp(k, "match_bot_count"))
+	{
+		// The ini before match_players (2026-12-13): the bots with one
+		// person, so that person and them. A match_players the service
+		// screen writes comes after it in the file, and is read last.
+		const INT32 n = atoi(value);
 		if (n >= 1 && n <= MAXPLAYERS - 1)
-			arcade.botcount = (UINT8)n;
+			arcade.players = (UINT8)(n + 1);
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: match_bot_count is 1 to %d, not \"%s\"\n", MAXPLAYERS - 1, value);
 	}
@@ -1648,7 +1660,7 @@ void K_ArcadeInit(void)
 	arcade.freeplay = true;
 	arcade.coinspercredit = 1;
 	arcade.botlevel = 0;
-	arcade.botcount = 7;
+	arcade.players = 8;
 	arcade.botstogether = true;
 	arcade.timercheckpoint = 30;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
@@ -3263,10 +3275,13 @@ static void K_ArcadeContinueTimeUp(void)
 // loads (K_UpdateMatchRaceBots), on every machine, from the synced bot level
 // (cv_kartbot) and players' cap (cv_maxplayers): the host sets both, its
 // own settings for everyone, sent ahead of the map. The people are counted
-// now, those who joined during the vote too.
+// now, those who joined during the vote too. The bots fill the race up to
+// match_players (Gibax, 2026-12-14: "tu mets 8 joueurs, si t'as un joueur tu
+// remplis avec 7 bots, sinon si t'en as 2 tu remplis avec 6 bots"): none
+// when the people fill it, and never a person less.
 void K_ArcadeRoundBots(void)
 {
-	UINT8 i, people = 0, level;
+	UINT8 i, people = 0, level, total;
 
 	if (!K_ArcadeInSession() || !server || gamestate != GS_VOTING
 		|| grandprixinfo.gp || modeattacking != ATTACKING_NONE || gametype != GT_RACE)
@@ -3279,15 +3294,16 @@ void K_ArcadeRoundBots(void)
 	}
 
 	level = (people > 1 && !arcade.botstogether) ? 0 : arcade.botlevel;
+	total = (UINT8)min(MAXPLAYERS, max(arcade.players, people));
 
 	if (level > 0)
-		CV_SetValue(&cv_maxplayers, min(MAXPLAYERS, people + arcade.botcount));
+		CV_SetValue(&cv_maxplayers, total);
 	CV_SetValue(&cv_kartbot, level);
 
 	if (level > 0)
-		CONS_Printf("arcade: the race's bots: %u, level %u (%u %s)\n",
-			(unsigned)(min(MAXPLAYERS, people + arcade.botcount) - people), (unsigned)level,
-			(unsigned)people, (people == 1) ? "person" : "people");
+		CONS_Printf("arcade: the race's bots: %u, level %u (%u %s, %u racers in all)\n",
+			(unsigned)(total - people), (unsigned)level,
+			(unsigned)people, (people == 1) ? "person" : "people", (unsigned)total);
 	else
 		CONS_Printf("arcade: the race's bots: none\n");
 }
@@ -3605,12 +3621,13 @@ static void K_ArcadeServiceChoose(void)
 			break;
 		}
 
-		case SERVICE_BOTCOUNT:
+		case SERVICE_PLAYERS:
 		{
+			// 2 to MAXPLAYERS, then 2 again.
 			char n[8];
-			arcade.botcount = (UINT8)((arcade.botcount % (MAXPLAYERS - 1)) + 1);
-			snprintf(n, sizeof n, "%u", (unsigned)arcade.botcount);
-			K_ArcadeSetIniValue("match_bot_count", n);
+			arcade.players = (UINT8)((arcade.players >= MAXPLAYERS || arcade.players < 2) ? 2 : arcade.players + 1);
+			snprintf(n, sizeof n, "%u", (unsigned)arcade.players);
+			K_ArcadeSetIniValue("match_players", n);
 			break;
 		}
 
@@ -3908,9 +3925,9 @@ static void K_ArcadeDrawService(void)
 					: (arcade.botlevel >= MAXBOTDIFFICULTY) ? "LV.MAX"
 					: va("LV.%u", (unsigned)arcade.botlevel);
 				break;
-			case SERVICE_BOTCOUNT:
-				label = "NUMBER OF BOTS";
-				value = va("%u", (unsigned)arcade.botcount);
+			case SERVICE_PLAYERS:
+				label = "RACERS IN ALL";
+				value = va("%u", (unsigned)arcade.players);
 				break;
 			case SERVICE_BOTSTOGETHER:
 				label = "BOTS WITH 2+ PLAYERS";

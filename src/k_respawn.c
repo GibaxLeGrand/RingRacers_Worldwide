@@ -638,6 +638,13 @@ static void K_MovePlayerToRespawnPoint(player_t *player)
 				break;
 			}
 
+			// The only call of K_NextRespawnWaypointIndex without a NULL
+			// check: a NULL respawn.wp in the MOVE state faulted here.
+			if (laserwp == NULL)
+			{
+				break;
+			}
+
 			lnwp = K_NextRespawnWaypointIndex(laserwp);
 			if (lnwp == SIZE_MAX)
 			{

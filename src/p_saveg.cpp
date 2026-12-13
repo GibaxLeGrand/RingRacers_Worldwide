@@ -7162,32 +7162,29 @@ static void P_RelinkPointers(void)
 			if (!RelinkMobj(&players[i].follower))
 				CONS_Debug(DBG_GAMELOGIC, "follower not found on player %d\n", i);
 		}
-		if (players[i].currentwaypoint)
+		// The three waypoints hold the heap index P_NetUnArchivePlayers read,
+		// not a pointer, so they are relinked whatever it is. "if (pointer)"
+		// took index 0 for NULL: heap[0] is a real waypoint (the last one the
+		// map spawns -- the finish line on Skyscraper Leaps), and every reload
+		// left it NULL on a client while the server kept it. NULL itself was
+		// written as SIZE_MAX, read back as 0xFFFFFFFF, past any heap.
+		temp = (UINT32)(size_t)players[i].currentwaypoint;
+		players[i].currentwaypoint = (temp == 0xFFFFFFFF) ? NULL : K_GetWaypointFromIndex(temp);
+		if (players[i].currentwaypoint == NULL && temp != 0xFFFFFFFF)
 		{
-			temp = (UINT32)(size_t)players[i].currentwaypoint;
-			players[i].currentwaypoint = K_GetWaypointFromIndex(temp);
-			if (players[i].currentwaypoint == NULL)
-			{
-				CONS_Debug(DBG_GAMELOGIC, "currentwaypoint not found on player %d\n", i);
-			}
+			CONS_Debug(DBG_GAMELOGIC, "currentwaypoint not found on player %d\n", i);
 		}
-		if (players[i].nextwaypoint)
+		temp = (UINT32)(size_t)players[i].nextwaypoint;
+		players[i].nextwaypoint = (temp == 0xFFFFFFFF) ? NULL : K_GetWaypointFromIndex(temp);
+		if (players[i].nextwaypoint == NULL && temp != 0xFFFFFFFF)
 		{
-			temp = (UINT32)(size_t)players[i].nextwaypoint;
-			players[i].nextwaypoint = K_GetWaypointFromIndex(temp);
-			if (players[i].nextwaypoint == NULL)
-			{
-				CONS_Debug(DBG_GAMELOGIC, "nextwaypoint not found on player %d\n", i);
-			}
+			CONS_Debug(DBG_GAMELOGIC, "nextwaypoint not found on player %d\n", i);
 		}
-		if (players[i].respawn.wp)
+		temp = (UINT32)(size_t)players[i].respawn.wp;
+		players[i].respawn.wp = (temp == 0xFFFFFFFF) ? NULL : K_GetWaypointFromIndex(temp);
+		if (players[i].respawn.wp == NULL && temp != 0xFFFFFFFF)
 		{
-			temp = (UINT32)(size_t)players[i].respawn.wp;
-			players[i].respawn.wp = K_GetWaypointFromIndex(temp);
-			if (players[i].respawn.wp == NULL)
-			{
-				CONS_Debug(DBG_GAMELOGIC, "respawn.wp not found on player %d\n", i);
-			}
+			CONS_Debug(DBG_GAMELOGIC, "respawn.wp not found on player %d\n", i);
 		}
 		if (players[i].hoverhyudoro)
 		{

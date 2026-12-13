@@ -191,6 +191,7 @@ typedef enum
 	XD_SERVERDEAFENPLAYER, // 43
 	XD_SERVERTEMPMUTEPLAYER, // 44
 	XD_PILOTDUB,    // 45 -- WORLDWIDE: a pilot's dub, WORLDWIDE mode only (k_dubs.c)
+	XD_ARCADE,      // 46 -- WORLDWIDE: the arcade mode's LAN lobby, its vote on the mode (k_arcade.c)
 
 	MAXNETXCMD
 } netxcmd_t;

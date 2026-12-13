@@ -96,7 +96,7 @@
 // its wire the same way, with test vectors (piconet-protocol, relay.toml).
 // What a tic computes is not guarded here: that is the replays' and the
 // soaks' to show.
-#if WORLDWIDE_PROTOCOL == 2
+#if WORLDWIDE_PROTOCOL == 3
 _Static_assert(sizeof (statekart_pak) == 56,
 	"statekart_pak changed size: raise WORLDWIDE_PROTOCOL (d_clisrv.h)");
 _Static_assert(sizeof (statecorrection_pak) == 22 + 56 * MAXPLAYERS,
@@ -105,8 +105,8 @@ _Static_assert(sizeof (clientworldwide_pak) == sizeof (clientconfig_pak) + 5,
 	"clientworldwide_pak changed size: raise WORLDWIDE_PROTOCOL (d_clisrv.h)");
 _Static_assert(PT_STATECORRECTION == NUMPACKETTYPE - 1,
 	"a packet type after PT_STATECORRECTION: raise WORLDWIDE_PROTOCOL (d_clisrv.h)");
-_Static_assert(XD_PILOTDUB == MAXNETXCMD - 1,
-	"a net command after XD_PILOTDUB: raise WORLDWIDE_PROTOCOL (d_clisrv.h)");
+_Static_assert(XD_ARCADE == MAXNETXCMD - 1,
+	"a net command after XD_ARCADE: raise WORLDWIDE_PROTOCOL (d_clisrv.h)");
 #else
 #error "WORLDWIDE_PROTOCOL changed: write its packets' sizes into the guard above (WORLDWIDE.md 9.33)"
 #endif

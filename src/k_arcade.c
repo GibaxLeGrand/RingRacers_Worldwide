@@ -4577,7 +4577,7 @@ static void K_ArcadeDrawReveal(void)
 	// The explosion: a big one where the capsule was, small ones around it.
 	if (e >= pop)
 	{
-		static const INT8 around[4][3] = {{-36, -28, 2}, {38, -22, 4}, {-30, 30, 3}, {32, 26, 5}};
+		static const SINT8 around[4][3] = {{-36, -28, 2}, {38, -22, 4}, {-30, 30, 3}, {32, 26, 5}};
 		const tic_t b = e - pop;
 		INT32 i;
 

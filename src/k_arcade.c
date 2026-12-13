@@ -41,10 +41,13 @@
 #include "p_local.h" // P_DoTimeOver
 #include "r_draw.h" // R_GetTranslationColormap
 #include "r_skins.h"
+#include "r_state.h" // sprites
 #include "s_sound.h"
 #include "sounds.h"
 #include "st_stuff.h" // faceprefix
 #include "v_video.h"
+#include "w_wad.h" // W_CachePatchName
+#include "z_zone.h" // PU_CACHE
 
 // cvars.cpp: the seconds a checkpoint gives the race timer, the host's.
 extern consvar_t cv_arcadecheckpoint;
@@ -1019,22 +1022,23 @@ static UINT16 K_ArcadeGather(UINT32 kinds, UINT8 state, boolean owned)
 	return n;
 }
 
-// Adds a prize to the machine's lists, and its name to the news.
-static void K_ArcadeGrant(UINT16 u, char *news, size_t newssize)
+// Adds a prize to the machine's lists, and its name to the news; whether
+// it was added.
+static boolean K_ArcadeGrant(UINT16 u, char *news, size_t newssize)
 {
 	const char *name = NULL;
 	const arcadeowned_t list = K_ArcadeListOf(&unlockables[u], &name);
 	char *owned;
 
 	if (list == NUMOWNED || name == NULL || K_ArcadeOwns(list, name))
-		return;
+		return false;
 
 	owned = arcade.owned[list];
 	if (strlen(owned) + strlen(name) + 3 >= ARCADE_OWNEDLEN)
 	{
 		CONS_Alert(CONS_WARNING, "arcade: the list of %s is full, %s not added\n",
 			arcade_ownednames[list], name);
-		return;
+		return false;
 	}
 
 	if (owned[0] != '\0')
@@ -1048,13 +1052,70 @@ static void K_ArcadeGrant(UINT16 u, char *news, size_t newssize)
 			strlcat(news, ", ", newssize);
 		strlcat(news, K_ArcadeShownName(&unlockables[u]), newssize);
 	}
+
+	return true;
 }
 
-// One prize drawn among n candidates.
-static void K_ArcadeGrantOne(UINT16 n, char *news, size_t newssize)
+// One prize drawn among n candidates: its unlockable, -1 for none.
+static INT16 K_ArcadeGrantOne(UINT16 n, char *news, size_t newssize)
 {
-	if (n > 0)
-		K_ArcadeGrant(arcade_candidates[M_RandomKey(n)], news, newssize);
+	UINT16 u;
+
+	if (n == 0)
+		return -1;
+
+	u = arcade_candidates[M_RandomKey(n)];
+	return K_ArcadeGrant(u, news, newssize) ? (INT16)u : -1;
+}
+
+//
+// The reveals (Gibax, 2026-12-14: "un petit écran quand tu unlock des trucs",
+// "le but : montrer les unlocks facilement"): what a race, a level or a find
+// gave, one screen each -- a capsule, a roulette or a shake, its explosion,
+// the prize. Drawn only, by the cabinet that won it (K_ArcadeDrawReveal):
+// nothing of the game, nor of a LAN game, waits on it.
+//
+typedef enum
+{
+	REVEAL_FOLLOWER, // a race's follower, new or again
+	REVEAL_LEVEL,    // a level's character or cup, and color
+	REVEAL_PLACE,    // a map kept for good (Hidden Palace)
+} arcaderevealkind_t;
+
+typedef struct
+{
+	UINT8 kind;
+	UINT8 level;   // REVEAL_LEVEL
+	UINT8 tenths;  // REVEAL_FOLLOWER: one again multiplies the XP by tenths/10; 0 for a new one
+	boolean all;   // REVEAL_LEVEL: the last level's everything
+	INT16 prize;   // the follower's, character's or cup's, map's unlockable; -1 for none
+	INT16 color;   // REVEAL_LEVEL: the color's unlockable; -1 for none
+	UINT32 xp;     // REVEAL_PLACE: its XP
+} arcadereveal_t;
+
+#define ARCADE_MAXREVEALS 16
+
+static arcadereveal_t arcade_reveals[ARCADE_MAXREVEALS];
+static UINT8 arcade_numreveals;
+static tic_t arcade_revealstart;  // I_GetTime() of the first one's start; 0 while it waits
+static INT32 arcade_revealstep;   // the roulette's last picture, for its tick
+static UINT8 arcade_revealsounds; // 1: the explosion sounded; 2: the prize's jingle too
+static boolean arcade_revealshots; // the test's screenshots (arcaderevealtest shots)
+static UINT8 arcade_revealshot;   // the current one's screenshots taken
+
+static boolean K_ArcadeRevealOn(void);
+static void K_ArcadeRevealSkip(void);
+
+static void K_ArcadeRevealAdd(const arcadereveal_t *r)
+{
+	if (arcade_numreveals >= ARCADE_MAXREVEALS)
+	{
+		CONS_Printf("arcade: %u reveals waiting, this one not shown (it is won all the same)\n",
+			(unsigned)arcade_numreveals);
+		return;
+	}
+
+	arcade_reveals[arcade_numreveals++] = *r;
 }
 
 // Each level reached (spec, 5.1): one character or cup from the State's
@@ -1075,21 +1136,31 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 				| ARCADE_KIND(OWN_COLORS) | ARCADE_KIND(OWN_MAPS), 0, false);
 			UINT16 i;
 
+			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, true, -1, -1, 0};
+
 			for (i = 0; i < n; i++)
 				K_ArcadeGrant(arcade_candidates[i], NULL, 0);
 			strlcpy(news, "EVERYTHING", sizeof news);
+
+			r.level = ARCADE_MAXLEVEL;
+			K_ArcadeRevealAdd(&r);
 			break;
 		}
 
 		{
+			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, false, -1, -1, 0};
 			UINT8 s = K_ArcadeStateOfLevel(lvl);
 			UINT16 n = 0;
 
 			for (; s <= NUMARCADESTATES && n == 0; s++)
 				n = K_ArcadeGather(ARCADE_KIND(OWN_SKINS) | ARCADE_KIND(OWN_CUPS), s, false);
 
-			K_ArcadeGrantOne(n, news, sizeof news);
-			K_ArcadeGrantOne(K_ArcadeGather(ARCADE_KIND(OWN_COLORS), 0, false), news, sizeof news);
+			r.level = lvl;
+			r.prize = K_ArcadeGrantOne(n, news, sizeof news);
+			r.color = K_ArcadeGrantOne(K_ArcadeGather(ARCADE_KIND(OWN_COLORS), 0, false), news, sizeof news);
+
+			if (r.prize >= 0 || r.color >= 0)
+				K_ArcadeRevealAdd(&r);
 		}
 	}
 
@@ -1235,18 +1306,25 @@ void K_ArcadeRoundEnd(void)
 
 			K_ArcadeListOf(&unlockables[u], &name);
 
+			arcadereveal_t r = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0};
+
+			r.prize = (INT16)u;
+
 			if (name != NULL && K_ArcadeOwns(OWN_FOLLOWERS, name))
 			{
 				const UINT32 tenths = 11 + (UINT32)M_RandomKey(5);
 				CONS_Printf("arcade: follower %s again: XP x%u.%u\n", name,
 					(unsigned)(tenths / 10), (unsigned)(tenths % 10));
 				xp = (xp * tenths) / 10;
+				r.tenths = (UINT8)tenths;
+				K_ArcadeRevealAdd(&r);
 			}
 			else if (name != NULL)
 			{
 				CONS_Printf("arcade: new follower %s\n", name);
 				K_ArcadeGrant(u, NULL, 0);
 				K_ArcadeApplyUnlocks();
+				K_ArcadeRevealAdd(&r);
 			}
 		}
 	}
@@ -1392,6 +1470,11 @@ static void K_ArcadeHiddenPalace(const player_t *player)
 	K_ArcadeGrant(u, NULL, 0);
 	K_ArcadeApplyUnlocks();
 	CONS_Printf("arcade: Hidden Palace found, kept for good: +%u XP\n", (unsigned)ARCADE_XP_HIDDENPALACE);
+	{
+		arcadereveal_t r = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE};
+		r.prize = (INT16)u;
+		K_ArcadeRevealAdd(&r);
+	}
 	K_ArcadeAddXP(ARCADE_XP_HIDDENPALACE);
 }
 
@@ -1697,6 +1780,86 @@ static void K_ArcadeLobby_f(void);
 static void K_ArcadeJoined_f(void);
 static void Got_ArcadeCmd(const UINT8 **cp, INT32 playernum);
 
+// The reveals' test (2026-12-14, for Gibax to see them): one of each in
+// the queue, nothing won -- a new follower, one again, a level's character
+// and color, a level's cup and color, a color alone, Hidden Palace, the last
+// level's everything. With "shots", the game's screenshots of each: its
+// capsule, its explosion, its prize. A command line can give it:
+// +arcaderevealtest shots.
+static INT16 K_ArcadeFirstUnlockable(arcadeowned_t list, const char *want)
+{
+	UINT16 u;
+
+	for (u = 0; u < MAXUNLOCKABLES; u++)
+	{
+		const char *name = NULL;
+		if (K_ArcadeListOf(&unlockables[u], &name) == list && name != NULL
+			&& (want == NULL || !stricmp(name, want)))
+			return (INT16)u;
+	}
+
+	return (want != NULL) ? K_ArcadeFirstUnlockable(list, NULL) : -1;
+}
+
+static void K_ArcadeRevealTest_f(void)
+{
+	const INT16 fol = K_ArcadeFirstUnlockable(OWN_FOLLOWERS, NULL);
+	const INT16 skin = K_ArcadeFirstUnlockable(OWN_SKINS, "shadow");
+	const INT16 cup = K_ArcadeFirstUnlockable(OWN_CUPS, NULL);
+	const INT16 col = K_ArcadeFirstUnlockable(OWN_COLORS, NULL);
+	const INT16 map = K_ArcadeFirstUnlockable(OWN_MAPS, ARCADE_HIDDENPALACE);
+	const UINT8 before = arcade_numreveals;
+	arcadereveal_t r;
+
+	if (!arcade.active)
+	{
+		CONS_Printf("arcaderevealtest: the arcade mode is off\n");
+		return;
+	}
+
+	arcade_revealshots = (COM_Argc() > 1 && !stricmp(COM_Argv(1), "shots"));
+
+	if (fol >= 0)
+	{
+		arcadereveal_t f = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0};
+		f.prize = fol;
+		K_ArcadeRevealAdd(&f);
+		f.tenths = 13;
+		K_ArcadeRevealAdd(&f);
+	}
+
+	memset(&r, 0, sizeof r);
+	r.kind = REVEAL_LEVEL;
+	r.color = col;
+
+	r.level = 12;
+	r.prize = skin;
+	K_ArcadeRevealAdd(&r);
+
+	r.level = 13;
+	r.prize = cup;
+	K_ArcadeRevealAdd(&r);
+
+	r.level = 14;
+	r.prize = -1;
+	K_ArcadeRevealAdd(&r);
+
+	if (map >= 0)
+	{
+		arcadereveal_t m = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE};
+		m.prize = map;
+		K_ArcadeRevealAdd(&m);
+	}
+
+	r.level = ARCADE_MAXLEVEL;
+	r.all = true;
+	r.color = -1;
+	K_ArcadeRevealAdd(&r);
+
+	CONS_Printf("arcaderevealtest: %u reveals queued, nothing won%s\n",
+		(unsigned)(arcade_numreveals - before), arcade_revealshots ? ", 3 screenshots of each" : "");
+}
+
 void K_ArcadeInit(void)
 {
 	memset(&arcade, 0, sizeof arcade);
@@ -1721,6 +1884,7 @@ void K_ArcadeInit(void)
 	COM_AddCommand("arcademapvote", K_ArcadeMapVote_f);
 	COM_AddCommand("arcadelobby", K_ArcadeLobby_f);
 	COM_AddCommand("arcadejoined", K_ArcadeJoined_f);
+	COM_AddCommand("arcaderevealtest", K_ArcadeRevealTest_f);
 	RegisterNetXCmd(XD_ARCADE, Got_ArcadeCmd);
 
 	if (M_CheckParm("-arcade"))
@@ -1779,6 +1943,8 @@ static void K_ArcadeToNormalGame(void)
 	K_ArcadeSaveDat();
 	K_ArcadeToTitle();
 	arcade.active = false;
+	arcade_numreveals = 0;
+	arcade_revealstart = 0;
 
 	G_LoadGameData();
 
@@ -3383,6 +3549,10 @@ static boolean K_ArcadeContinueInput(INT32 ch)
 
 	(void)ch;
 
+	// Not answered blind, under a reveal (K_ArcadeResponder skips it).
+	if (K_ArcadeRevealOn())
+		return true;
+
 	// Any of the cabinet's players moves the one cursor, and answers.
 	for (i = 0; i < n; i++)
 	{
@@ -3568,6 +3738,10 @@ void K_ArcadeMenuTicker(void)
 
 	if (stage == STAGE_LAN)
 		K_ArcadeLanSearch();
+
+	// The continue question's time waits while a reveal hides it.
+	if (K_ArcadeRevealOn())
+		return;
 
 	if (arcade.stageleft > 0)
 	{
@@ -3771,6 +3945,16 @@ boolean K_ArcadeResponder(event_t *ev)
 	keynum = (ev->type == ev_keydown) ? ev->data1 : 0;
 
 	// (The coin was counted before, in K_ArcadeCoinResponder.)
+
+	// A reveal on the screen: a player's button hurries it (to its
+	// explosion, then to the next), and does nothing else.
+	if (K_ArcadeRevealOn() && ev->type == ev_keydown && !ev->data2
+		&& keynum != KEY_F3 && keynum != KEY_F11 && !K_ArcadeHasKey(&arcade.test, keynum)
+		&& (K_ArcadeHasKey(&arcade.start, keynum) || K_ArcadeIsButton(keynum)))
+	{
+		K_ArcadeRevealSkip();
+		return true;
+	}
 
 	// The LAN wait: the operator's Start keys go on (the menu takes the
 	// players' confirm and Start).
@@ -3999,15 +4183,441 @@ static void K_ArcadeDrawService(void)
 	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_GRAYMAP, "TEST: NEXT   START: CHOOSE");
 }
 
-void K_ArcadeDrawer(void)
-{
-	boolean title, attract;
+//
+// The reveals' screen (see K_ArcadeRevealAdd). Everything from the game's
+// own graphics: the item capsule's glass (ICAPA0, additive, as the game
+// draws it), the robot explosion (BOM1), the menus' "?" static (ICONST),
+// the characters' and followers' sprites, the cups' icons. Its clock is
+// I_GetTime (35 a second) from its first frame on the screen.
+//
+#define ARCADE_REVEAL_ROULETTE (8*TICRATE/5) // a follower's roulette, to its explosion
+#define ARCADE_REVEAL_SHAKE (6*TICRATE/5)    // the other capsules shake, to theirs
+#define ARCADE_REVEAL_HOLD (3*TICRATE)       // the prize, after the explosion
+#define ARCADE_REVEAL_MINHOLD (TICRATE/3)    // before a button goes on to the next
+#define ARCADE_REVEAL_STEPS 16               // the roulette's pictures
+#define ARCADE_REVEAL_BOOMTICS 3             // each of BOM1's 6 pictures
 
-	if (!arcade.active)
+static tic_t K_ArcadeRevealPop(const arcadereveal_t *r)
+{
+	return (r->kind == REVEAL_FOLLOWER) ? ARCADE_REVEAL_ROULETTE : ARCADE_REVEAL_SHAKE;
+}
+
+// Where a reveal may cover the screen: the intermission, the podium, the
+// continue question (its time waits), the title and its demos. Elsewhere --
+// the vote, a race, a menu -- it waits, and starts again from its capsule.
+static boolean K_ArcadeRevealPlace(void)
+{
+	if (!arcade.active || arcade.phase == ARCADE_SERVICE)
+		return false;
+
+	if (menuactive)
+		return (currentMenu == &ARCADE_ContinueDef);
+
+	if (demo.playback)
+		return (demo.attract == DEMO_ATTRACT_TITLE);
+
+	return (gamestate == GS_INTERMISSION || gamestate == GS_CEREMONY || gamestate == GS_TITLESCREEN);
+}
+
+static boolean K_ArcadeRevealOn(void)
+{
+	return (arcade_numreveals > 0 && arcade_revealstart != 0 && K_ArcadeRevealPlace());
+}
+
+static void K_ArcadeRevealNext(void)
+{
+	if (arcade_numreveals == 0)
 		return;
 
-	// Every frame, whatever is on: the hours the machine is on.
-	K_ArcadeUptime();
+	arcade_numreveals--;
+	memmove(&arcade_reveals[0], &arcade_reveals[1], arcade_numreveals * sizeof *arcade_reveals);
+	arcade_revealstart = 0;
+
+	if (arcade_numreveals == 0)
+		arcade_revealshots = false; // the test's, for its reveals only
+}
+
+// A player's button: to the explosion; once the prize has been seen a
+// moment, to the next.
+static void K_ArcadeRevealSkip(void)
+{
+	const tic_t now = I_GetTime();
+	const tic_t pop = K_ArcadeRevealPop(&arcade_reveals[0]);
+	const tic_t e = now - arcade_revealstart;
+
+	if (e < pop)
+	{
+		arcade_revealstart = now - pop;
+		if (arcade_revealstart == 0)
+			arcade_revealstart = 1;
+	}
+	else if (e >= pop + ARCADE_REVEAL_MINHOLD)
+		K_ArcadeRevealNext();
+}
+
+// A character standing (its menu sprite, SPR2_STIN), feet at x, y.
+static void K_ArcadeDrawSkin(INT32 x, INT32 y, fixed_t scale, INT32 skin, UINT32 frame, INT32 flags, UINT8 *colormap)
+{
+	spritedef_t *sprdef;
+	spriteframe_t *sprframe;
+	const UINT8 rotation = 1;
+
+	if (skin < 0 || skin >= numskins)
+		return;
+
+	sprdef = &skins[skin]->sprites[P_GetSkinSprite2(skins[skin], SPR2_STIN, NULL)];
+	if (sprdef->numframes == 0)
+		return;
+
+	sprframe = &sprdef->spriteframes[frame % sprdef->numframes];
+	if (sprframe->flip & (1<<rotation))
+		flags ^= V_FLIP;
+
+	V_DrawFixedPatch(x<<FRACBITS, y<<FRACBITS, FixedMul(scale, skins[skin]->highresscale), flags,
+		W_CachePatchNum(sprframe->lumppat[rotation], PU_CACHE), colormap);
+}
+
+// A follower in its menu pose and color, bobbing as in the menus, feet
+// near x, y (M_DrawFollowerSprite's, which k_menudraw.c keeps to itself).
+static void K_ArcadeDrawFollower(INT32 x, INT32 y, fixed_t scale, INT32 f, tic_t t, INT32 flags, UINT8 *colormap)
+{
+	follower_t *fl;
+	state_t *st;
+	spritedef_t *sprdef;
+	spriteframe_t *sprframe;
+	UINT32 frame;
+	fixed_t bob;
+	const UINT8 rotation = 1;
+
+	if (f < 0 || f >= numfollowers)
+		return;
+
+	fl = &followers[f];
+	st = &states[fl->followstate];
+	sprdef = &sprites[st->sprite];
+	if (sprdef->numframes == 0)
+		return;
+
+	frame = st->frame & FF_FRAMEMASK;
+	if (frame >= sprdef->numframes)
+		frame = 0;
+	sprframe = &sprdef->spriteframes[frame];
+	if (sprframe->flip & (1<<rotation))
+		flags ^= V_FLIP;
+
+	if (colormap == NULL)
+		colormap = R_GetTranslationColormap(TC_DEFAULT,
+			K_GetEffectiveFollowerColor(fl->defaultcolor, fl, SKINCOLOR_BLUE, skins[0]), GTC_MENUCACHE);
+
+	bob = FixedMul(fl->bobamp, FINESINE(((FixedMul(4 * M_TAU_FIXED, fl->bobspeed) * t) >> ANGLETOFINESHIFT) & FINEMASK));
+
+	V_DrawFixedPatch(x<<FRACBITS, ((y - 12)<<FRACBITS) + bob, FixedMul(scale, fl->scale), flags,
+		W_CachePatchNum(sprframe->lumppat[rotation], PU_CACHE), colormap);
+}
+
+// A patch centered on x, y.
+static void K_ArcadeDrawCentered(INT32 x, INT32 y, fixed_t scale, INT32 flags, patch_t *patch, UINT8 *colormap)
+{
+	V_DrawFixedPatch((x<<FRACBITS) - (patch->width - 2*patch->leftoffset) * scale / 2,
+		(y<<FRACBITS) - (patch->height - 2*patch->topoffset) * scale / 2,
+		scale, flags, patch, colormap);
+}
+
+// A color's ramp, left to right.
+static void K_ArcadeDrawSwatch(INT32 x, INT32 y, INT32 w, INT32 h, INT32 color, boolean dark)
+{
+	INT32 i;
+
+	for (i = 0; i < COLORRAMPSIZE; i++)
+	{
+		const INT32 x0 = x + (w * i) / COLORRAMPSIZE, x1 = x + (w * (i + 1)) / COLORRAMPSIZE;
+		V_DrawFill(x0, y, x1 - x0, h, dark ? 31 : skincolors[color].ramp[i]);
+	}
+}
+
+static void K_ArcadeUpper(char *out, size_t size, const char *in)
+{
+	size_t i;
+
+	for (i = 0; i + 1 < size && in[i] != '\0'; i++)
+		out[i] = (in[i] == '_') ? ' ' : (char)toupper((unsigned char)in[i]);
+	out[i] = '\0';
+}
+
+// The prize in the capsule: hidden (a silhouette, the static) before the
+// explosion, itself after, grown from half its size.
+static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e, tic_t pop, INT32 step)
+{
+	const boolean hidden = (e < pop);
+	const fixed_t grow = hidden ? FRACUNIT
+		: min(FRACUNIT, FRACUNIT/2 + (fixed_t)(e - pop) * (FRACUNIT/12));
+	UINT8 *const black = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_MENUCACHE);
+
+	switch (r->kind)
+	{
+		case REVEAL_FOLLOWER:
+		{
+			INT32 f = M_UnlockableFollowerNum(&unlockables[r->prize]);
+
+			// The roulette: others go by, slower and slower, until its own.
+			if (hidden && step < ARCADE_REVEAL_STEPS - 1 && numfollowers > 1)
+				f = (f + 1 + (step * 7) % (numfollowers - 1)) % numfollowers;
+
+			K_ArcadeDrawFollower(x, y + 24, FixedMul(2*FRACUNIT, grow), f, e, 0, NULL);
+			break;
+		}
+
+		case REVEAL_LEVEL:
+		{
+			const INT32 color = (r->color >= 0) ? M_UnlockableColorNum(&unlockables[r->color]) : SKINCOLOR_NONE;
+
+			if (r->all || r->prize < 0)
+			{
+				if (r->all || hidden)
+					K_ArcadeDrawCentered(x, y, FixedMul(3*FRACUNIT, grow), 0,
+						W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
+				else if (color > SKINCOLOR_NONE)
+					K_ArcadeDrawSwatch(x - 32, y - 16, 64, 32, color, false);
+			}
+			else if (unlockables[r->prize].type == SECRET_SKIN)
+			{
+				const INT32 s = M_UnlockableSkinNum(&unlockables[r->prize]);
+				UINT8 *colormap = black;
+
+				if (!hidden && s >= 0 && s < numskins)
+					colormap = R_GetTranslationColormap(s,
+						(color > SKINCOLOR_NONE) ? color : skins[s]->prefcolor, GTC_MENUCACHE);
+
+				K_ArcadeDrawSkin(x, y + 32, FixedMul(3*FRACUNIT/2, grow), s, hidden ? 0 : e / 4, 0, colormap);
+			}
+			else if (unlockables[r->prize].type == SECRET_CUP)
+			{
+				cupheader_t *cup = M_UnlockableCup(&unlockables[r->prize]);
+
+				if (cup != NULL)
+				{
+					K_ArcadeDrawCentered(x, y, FixedMul(2*FRACUNIT, grow), 0,
+						W_CachePatchName(cup->icon, PU_CACHE), hidden ? black : NULL);
+					K_ArcadeDrawCentered(x, y, FixedMul(2*FRACUNIT, grow), 0,
+						W_CachePatchName("CUPBOX", PU_CACHE), hidden ? black : NULL);
+				}
+			}
+			break;
+		}
+
+		case REVEAL_PLACE:
+			if (hidden)
+				K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
+					W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
+			break;
+	}
+}
+
+// The texts under the prize, once it is out: its name, then what goes with
+// it (the level's color, the follower's XP, the find's).
+static void K_ArcadeDrawRevealTexts(const arcadereveal_t *r, INT32 y)
+{
+	char name[64];
+	const char *line2 = NULL;
+	INT32 color = SKINCOLOR_NONE;
+
+	name[0] = '\0';
+
+	switch (r->kind)
+	{
+		case REVEAL_FOLLOWER:
+		{
+			const INT32 f = M_UnlockableFollowerNum(&unlockables[r->prize]);
+			if (f >= 0 && f < numfollowers)
+				K_ArcadeUpper(name, sizeof name, followers[f].name);
+			if (r->tenths > 0)
+				line2 = va("XP x%u.%u", (unsigned)(r->tenths / 10), (unsigned)(r->tenths % 10));
+			break;
+		}
+
+		case REVEAL_LEVEL:
+			if (r->color >= 0)
+				color = M_UnlockableColorNum(&unlockables[r->color]);
+
+			if (r->all)
+			{
+				strlcpy(name, "EVERYTHING!", sizeof name);
+				line2 = "ALL CHARACTERS, CUPS, COLORS AND MAPS";
+			}
+			else if (r->prize >= 0)
+				K_ArcadeUpper(name, sizeof name, K_ArcadeShownName(&unlockables[r->prize]));
+			else if (color > SKINCOLOR_NONE)
+			{
+				K_ArcadeUpper(name, sizeof name, va("%s COLOR", skincolors[color].name));
+				color = SKINCOLOR_NONE; // it is the name, no second line
+			}
+			break;
+
+		case REVEAL_PLACE:
+		{
+			const UINT16 m = M_UnlockableMapNum(&unlockables[r->prize]);
+			if (m < nummapheaders && mapheaderinfo[m] != NULL)
+				K_ArcadeUpper(name, sizeof name, mapheaderinfo[m]->lvlttl);
+			line2 = va("+%u XP  -  KEPT FOR GOOD", (unsigned)r->xp);
+			break;
+		}
+	}
+
+	if (name[0] != '\0')
+		V_DrawCenteredMenuString(BASEVIDWIDTH/2, y, 0, name);
+
+	if (color > SKINCOLOR_NONE)
+	{
+		// The level's color: its ramp, then its name.
+		char cname[MAXCOLORNAME + 16];
+		INT32 tw, x;
+
+		K_ArcadeUpper(cname, sizeof cname, va("+ %s COLOR", skincolors[color].name));
+		tw = V_ThinStringWidth(cname, 0);
+		x = (BASEVIDWIDTH - (40 + 6 + tw)) / 2;
+		K_ArcadeDrawSwatch(x, y + 15, 40, 7, color, false);
+		V_DrawThinString(x + 46, y + 14, V_GREENMAP, cname);
+	}
+	else if (line2 != NULL)
+		V_DrawCenteredThinString(BASEVIDWIDTH/2, y + 14, (r->kind == REVEAL_FOLLOWER) ? V_YELLOWMAP : V_GREENMAP, line2);
+}
+
+static void K_ArcadeDrawReveal(void)
+{
+	const arcadereveal_t *r;
+	const INT32 cx = BASEVIDWIDTH/2, cy = 100; // the capsule's middle
+	tic_t now, e, pop;
+	INT32 step = ARCADE_REVEAL_STEPS, sx = 0;
+	const char *title;
+
+	if (arcade_numreveals == 0)
+		return;
+
+	if (!K_ArcadeRevealPlace())
+	{
+		arcade_revealstart = 0; // from its capsule again, when it can show
+		return;
+	}
+
+	now = I_GetTime();
+	if (arcade_revealstart == 0)
+	{
+		arcade_revealstart = now;
+		arcade_revealstep = -1;
+		arcade_revealsounds = 0;
+		arcade_revealshot = 0;
+	}
+
+	r = &arcade_reveals[0];
+	pop = K_ArcadeRevealPop(r);
+	e = now - arcade_revealstart;
+
+	if (e >= pop + ARCADE_REVEAL_HOLD)
+	{
+		K_ArcadeRevealNext();
+		K_ArcadeDrawReveal(); // the next, from this frame on
+		return;
+	}
+
+	if (e < pop)
+	{
+		if (r->kind == REVEAL_FOLLOWER)
+		{
+			// Slower and slower: the steps of e * (2 pop - e), all of them at pop.
+			step = (INT32)((ARCADE_REVEAL_STEPS * e * (2 * pop - e)) / (pop * pop));
+			if (step != arcade_revealstep)
+			{
+				arcade_revealstep = step;
+				S_StartSound(NULL, (step >= ARCADE_REVEAL_STEPS - 1) ? sfx_itrolf : sfx_s3k5b);
+			}
+			if (e + 8 >= pop)
+				sx = ((e / 2) & 1) ? 2 : -2;
+		}
+		else
+		{
+			// Harder and harder.
+			sx = (INT32)(1 + (3 * e) / pop);
+			if ((e / 2) & 1)
+				sx = -sx;
+		}
+	}
+	else if (arcade_revealsounds == 0)
+	{
+		arcade_revealsounds = 1;
+		S_StartSound(NULL, sfx_s3kb4);
+	}
+	else if (arcade_revealsounds == 1 && e >= pop + 6)
+	{
+		arcade_revealsounds = 2;
+		S_StartSound(NULL, (r->kind == REVEAL_FOLLOWER && r->tenths > 0) ? sfx_chchng : sfx_s3k68);
+	}
+
+	V_DrawFadeScreen(31, 8);
+
+	switch (r->kind)
+	{
+		case REVEAL_FOLLOWER:
+			title = (e < pop) ? "FOLLOWER CAPSULE" : (r->tenths > 0) ? "AGAIN!" : "NEW FOLLOWER!";
+			break;
+		case REVEAL_LEVEL:
+			title = va("LVL %u!", (unsigned)r->level);
+			break;
+		default:
+			title = (e < pop) ? "SOMETHING HIDDEN..." : "SECRET FOUND!";
+			break;
+	}
+	V_DrawCenteredMenuString(cx, 18, V_YELLOWMAP, title);
+
+	// The prize, then the capsule's glass over it, until it breaks.
+	K_ArcadeDrawPrize(r, cx + sx, cy, e, pop, step);
+	if (e < pop)
+		V_DrawFixedPatch((cx + sx)<<FRACBITS, (cy + 52)<<FRACBITS, FRACUNIT, V_ADD,
+			W_CachePatchName("ICAPA0", PU_CACHE), NULL);
+
+	// The explosion: a big one where the capsule was, small ones around it.
+	if (e >= pop)
+	{
+		static const INT8 around[4][3] = {{-36, -28, 2}, {38, -22, 4}, {-30, 30, 3}, {32, 26, 5}};
+		const tic_t b = e - pop;
+		INT32 i;
+
+		if (b < 6 * ARCADE_REVEAL_BOOMTICS)
+			V_DrawFixedPatch(cx<<FRACBITS, (cy + 40)<<FRACBITS, 2*FRACUNIT, 0,
+				W_CachePatchName(va("BOM1%c0", 'A' + (char)(b / ARCADE_REVEAL_BOOMTICS)), PU_CACHE), NULL);
+
+		for (i = 0; i < 4; i++)
+		{
+			const tic_t d = (tic_t)around[i][2];
+			if (b >= d && b < d + 12)
+				V_DrawFixedPatch((cx + around[i][0])<<FRACBITS, (cy + around[i][1] + 20)<<FRACBITS, FRACUNIT, 0,
+					W_CachePatchName(va("BOM1%c0", 'A' + (char)((b - d) / 2)), PU_CACHE), NULL);
+		}
+
+		if (b >= 6)
+			K_ArcadeDrawRevealTexts(r, 160);
+	}
+
+	// More to come.
+	if (arcade_numreveals > 1)
+		V_DrawRightAlignedThinString(BASEVIDWIDTH - 8, 18, V_GRAYMAP, va("1/%u", (unsigned)arcade_numreveals));
+
+	// The test's screenshots, of this frame: the capsule, the explosion,
+	// the prize.
+	if (arcade_revealshots && arcade_revealshot < 3)
+	{
+		const tic_t when[3] = {pop - 10, pop + 3, pop + 40};
+		if (e >= when[arcade_revealshot])
+		{
+			M_ScreenShot();
+			arcade_revealshot = (e >= when[2]) ? 3 : (e >= when[1]) ? 2 : 1;
+		}
+	}
+}
+
+// The arcade's own screens over the game's.
+static void K_ArcadeDrawScreens(void)
+{
+	boolean title, attract;
 
 	// The session's screens: their timer, top right.
 	if (menuactive)
@@ -4044,4 +4654,18 @@ void K_ArcadeDrawer(void)
 		K_ArcadeDrawPressStart();
 
 	K_ArcadeDrawCredits();
+}
+
+void K_ArcadeDrawer(void)
+{
+	if (!arcade.active)
+		return;
+
+	// Every frame, whatever is on: the hours the machine is on.
+	K_ArcadeUptime();
+
+	K_ArcadeDrawScreens();
+
+	// Over all of it: what was just won.
+	K_ArcadeDrawReveal();
 }

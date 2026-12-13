@@ -52,6 +52,7 @@
 #include "g_party.h"
 #include "k_director.h" // K_DirectorIsEnabled
 #include "k_rollback.h" // K_RollbackSpeculating, K_RollbackPays (G_RestoreDemoWriter)
+#include "k_arcade.h" // WORLDWIDE: K_ArcadeActive (G_CheckDemoTitleEntry)
 #include "core/json.hpp"
 
 // SRB2Kart
@@ -4716,6 +4717,18 @@ boolean G_CheckDemoTitleEntry(void)
 
 	if (!G_PlayerInputDown(0, gc_b, 0))
 		return false;
+
+	// WORLDWIDE: the arcade mode refuses the menus (K_ArcadeRefusesMenu), so
+	// the title's keyboard would never show and menuactive would stay false:
+	// every tic the button is held would open it again, each time over the
+	// last one's Z_Malloc'd text, and the next Z_CheckHeap (a level load)
+	// stops the game ("doesn't have a proper user"). A cabinet keeps the
+	// replay under its default title instead.
+	if (K_ArcadeActive())
+	{
+		demo.willsave = true;
+		return true;
+	}
 
 	demo.willsave = true;
 	M_OpenVirtualKeyboard(

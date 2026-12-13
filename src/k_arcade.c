@@ -1757,6 +1757,20 @@ static menu_t ARCADE_LanDef = {
 // The LAN search, the game's own (CL_UpdateServerList: a broadcast, as its
 // server browser's LAN search), every two seconds until a game is found;
 // this machine's own address is asked as well, for two cabinets on one PC.
+// CL_UpdateServerList empties the game's list first.
+static void K_ArcadeLanAsk(void)
+{
+	arcade.lanask = 2*TICRATE;
+
+	CL_UpdateServerList();
+
+	if (netgame && arcade.lannode < 0)
+		arcade.lannode = I_NetMakeNode("127.0.0.1");
+
+	if (arcade.lannode > 0)
+		CL_AskServerInfo(arcade.lannode);
+}
+
 static void K_ArcadeLanSearch(void)
 {
 	// Found, or joining: a new search would clear the list, and close the
@@ -1770,15 +1784,7 @@ static void K_ArcadeLanSearch(void)
 		return;
 	}
 
-	arcade.lanask = 2*TICRATE;
-
-	CL_UpdateServerList();
-
-	if (netgame && arcade.lannode < 0)
-		arcade.lannode = I_NetMakeNode("127.0.0.1");
-
-	if (arcade.lannode > 0)
-		CL_AskServerInfo(arcade.lannode);
+	K_ArcadeLanAsk();
 }
 
 // The wait is over. A game found on the LAN: this cabinet's players join it,
@@ -2281,6 +2287,17 @@ void K_ArcadeMenuTicker(void)
 		arcade.stage = stage;
 		arcade.stageleft = K_ArcadeStageTime(stage);
 		arcade.lanask = 0;
+
+		// The game's list keeps the last game this machine joined, its own
+		// hosted games too: a connection asks its server's info (the
+		// client's search, CL_ConnectToServer), which puts it in the list,
+		// and nothing takes it out after the game. The search only asks
+		// while the list is empty, so every session after the first "found"
+		// this cabinet's own closed game and tried to join it (test of
+		// 2026-12-13: "LAN: joining" its own server name, then "Network game
+		// synchronization aborted"). Each wait starts from an empty list.
+		if (stage == STAGE_LAN)
+			K_ArcadeLanAsk();
 	}
 
 	if (stage == STAGE_LAN)

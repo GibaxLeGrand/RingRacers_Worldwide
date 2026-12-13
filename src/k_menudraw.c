@@ -1821,7 +1821,7 @@ boolean M_DrawCharacterSprite(INT16 x, INT16 y, INT16 skin, UINT8 spr2, UINT8 ro
 	patch_t *sprpatch;
 
 	spr = P_GetSkinSprite2(skins[skin], spr2, NULL);
-	sprdef = &skins[skin]->sprites[spr];
+	sprdef = R_SkinSpriteDef(skins[skin], spr); // WORLDWIDE: retouched frames
 
 	if (!sprdef->numframes) // No frames ??
 		return false; // Can't render!

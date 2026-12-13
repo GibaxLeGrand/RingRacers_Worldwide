@@ -443,6 +443,10 @@ consvar_t cv_scr_width = Player("scr_width", "640").values(CV_Unsigned);
 consvar_t cv_scr_height = Player("scr_height", "400").values(CV_Unsigned);
 consvar_t cv_scr_effect = Player("scr_effect", "Sharp Bilinear").values({{0, "Nearest"}, {1, "Sharp Bilinear"}, {2, "SalCRT"}, {3, "SalCRT Sharp"}}).save();
 
+// WORLDWIDE: draw the retouched skin frames of worldwide.pk3 (r_skins.c). Local and
+// visual only: never sent, the frames gameplay reads stay the same.
+consvar_t cv_skinretouch = Player("skinretouch", "Off").on_off().onchange_noinit(R_SkinRetouch_OnChange);
+
 consvar_t cv_scr_scale = Player("scr_scale", "1.0").floating_point();
 consvar_t cv_scr_x = Player("scr_x", "0.0").floating_point();
 consvar_t cv_scr_y = Player("scr_y", "0.0").floating_point();

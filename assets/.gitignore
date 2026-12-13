@@ -10,3 +10,5 @@
 !LICENSE-3RD-PARTY.txt
 !CMakeLists.txt
 !debian-template/*
+# worldwide.pk3 sources (release/build_worldwide_pk3.py), every file
+!/worldwide/**

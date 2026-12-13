@@ -179,7 +179,7 @@ void ST_LoadGraphics(void)
 void ST_LoadFaceGraphics(INT32 skinnum)
 {
 #define FACE_MAX (FACE_MINIMAP+1)
-	spritedef_t *sprdef = &skins[skinnum]->sprites[SPR2_XTRA];
+	spritedef_t *sprdef = R_SkinSpriteDef(skins[skinnum], SPR2_XTRA); // WORLDWIDE: retouched frames
 	spriteframe_t *sprframe;
 	UINT8 i = 0, maxer = min(sprdef->numframes, FACE_MAX);
 	while (i < maxer)

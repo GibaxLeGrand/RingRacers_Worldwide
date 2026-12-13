@@ -2483,7 +2483,7 @@ void F_StartWaitingPlayers(void)
 
 	waitcolormap = R_GetTranslationColormap(randskin, skins[randskin]->prefcolor, 0);
 
-	sprdef = &skins[randskin]->sprites[P_GetSkinSprite2(skins[randskin], SPR2_FSTN, NULL)];
+	sprdef = R_SkinSpriteDef(skins[randskin], P_GetSkinSprite2(skins[randskin], SPR2_FSTN, NULL)); // WORLDWIDE: retouched frames
 
 	for (i = 0; i < 2; i++)
 	{

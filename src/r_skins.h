@@ -71,6 +71,12 @@ struct skin_t
 	// contains super versions too
 	spritedef_t sprites[NUMPLAYERSPRITES*2];
 	spriteinfo_t sprinfo[NUMPLAYERSPRITES*2];
+
+	// WORLDWIDE: retouched frames, from an R_SKIN folder of a main file (worldwide.pk3).
+	// Drawn instead of sprites[] while cv_skinretouch is on. Purely visual and local:
+	// gameplay only ever reads sprites[], and the frames match it one for one.
+	UINT16 retouchwad, retouchstart, retouchend; // lumps [start, end), none if end <= start
+	spritedef_t *retouch; // NUMPLAYERSPRITES*2 definitions, built on first use
 };
 
 enum facepatches {
@@ -104,6 +110,7 @@ extern INT32 numskins;
 extern skin_t **skins;
 
 extern CV_PossibleValue_t Forceskin_cons_t[];
+extern consvar_t cv_skinretouch;
 
 /// Function prototypes
 
@@ -113,6 +120,11 @@ void R_AddSkins(UINT16 wadnum, boolean mainfile);
 void R_PatchSkins(UINT16 wadnum, boolean mainfile);
 
 // Access
+// WORLDWIDE: the definitions to draw a skin's sprite2 with: the retouched ones
+// while cv_skinretouch is on and the skin has some, else sprites[]. Drawing only.
+spritedef_t *R_SkinSpriteDef(skin_t *skin, UINT8 spr2);
+void R_SkinRetouch_OnChange(void);
+
 INT32 R_SkinAvailable(const char *name);
 INT32 R_SkinAvailableEx(const char *name, boolean demoskins);
 boolean R_SkinUsable(INT32 playernum, INT32 skinnum, boolean demoskins);

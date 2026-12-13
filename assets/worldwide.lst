@@ -1,0 +1,44 @@
+# worldwide.pk3: its entries, in this order (release/build_worldwide_pk3.py).
+# Paths under assets/worldwide/. A line ending with / is an empty folder entry;
+# a line with * takes the files it matches, in name order, not named before.
+#
+# The game reads the order: skins/sonicfix/P_SKIN takes the lumps after it up to
+# an empty one. New lumps for every build go before the "console" line.
+
+graphics/Title Screen/KTSWWBK1.png
+graphics/Title Screen/KTSWWFR1.png
+graphics/Title Screen/KTSWWSKY.png
+graphics/Title Screen/KTSWWSET.txt
+skins/sonicfix/P_SKIN
+skins/sonicfix/DRLIA6
+skins/sonicfix/DRLIC6
+skins/sonicfix/DRLNA6
+skins/sonicfix/DRRIA4
+skins/sonicfix/DRRIC4
+skins/sonicfix/DRRNA4
+skins/sonicfix/DRROA4
+skins/sonicfix/FSGLA4
+skins/sonicfix/FSGRA6
+skins/sonicfix/FSLLA4
+skins/sonicfix/FSLRA6
+skins/sonicfix/SLGLA4
+skins/sonicfix/SLLLA4
+skins/sonicfix/STGLA4
+skins/sonicfix/STGRA6
+skins/sonicfix/STGRB6
+skins/sonicfix/STLLA4
+skins/sonicfix/STLRA6
+skins/sonicfix/STLRB6
+README-WORLDWIDE.txt
+
+# The console builds stop here: no code there for the frames below.
+console
+
+# Retouched skin frames, drawn by the "Retouched Sprites" option (r_skins.c,
+# R_AddSkinRetouches). Written by the retouch tools from the 2.4 chars.pk3.
+# The empty folder entry first: it ends the sonicfix P_SKIN range.
+skins/
+skins/knuckles_rt/R_SKIN
+skins/knuckles_rt/*
+skins/metalsonic_rt/R_SKIN
+skins/metalsonic_rt/*

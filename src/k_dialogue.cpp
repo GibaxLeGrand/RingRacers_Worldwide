@@ -190,7 +190,7 @@ void Dialogue::SetSpeaker(srb2::String skinName, int portraitID)
 	if (skinID >= 0 && skinID < numskins)
 	{
 		const skin_t *skin = skins[skinID];
-		const spritedef_t *sprdef = &skin->sprites[SPR2_TALK];
+		const spritedef_t *sprdef = R_SkinSpriteDef(skins[skinID], SPR2_TALK); // WORLDWIDE: retouched frames
 
 		if (sprdef->numframes > 0)
 		{

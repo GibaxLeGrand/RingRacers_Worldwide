@@ -12,6 +12,7 @@
 #include "../k_menu.h"
 #include "../v_video.h" // cv_globalgamma
 #include "../r_fps.h" // fps cvars
+#include "../r_skins.h" // cv_skinretouch
 
 // options menu
 menuitem_t OPTIONS_Video[] =
@@ -36,6 +37,9 @@ menuitem_t OPTIONS_Video[] =
 
 	{IT_STRING | IT_CVAR, "Screen Effect", "Uses a special effect when displaying the game.",
 		NULL, {.cvar = &cv_scr_effect}, 0, 0},
+
+	{IT_STRING | IT_CVAR, "Retouched Sprites", "Knuckles' muzzle in Sonic's skin tone, red eyes for Metal Sonic. Only on your screen.",
+		NULL, {.cvar = &cv_skinretouch}, 0, 0},
 		
 	{IT_STRING | IT_SUBMENU, "Color Profile...", "Adjust the color profile of the game's display.",
 		NULL, {.submenu = &OPTIONS_VideoColorProfileDef}, 0, 0},

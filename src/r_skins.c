@@ -161,6 +161,9 @@ UINT16 R_BotDefaultSkin(void)
 }
 #undef DEFAULTBOTSKINNAME
 
+static void R_AddSkinRetouches(UINT16 wadnum);
+static void R_DropSkinRetouch(skin_t *skin);
+
 //
 // Initialize the basic skins
 //
@@ -175,6 +178,7 @@ void R_InitSkins(void)
 	{
 		R_AddSkins((UINT16)i, true);
 		R_PatchSkins((UINT16)i, true);
+		R_AddSkinRetouches((UINT16)i);
 		R_LoadSpriteInfoLumps(i, wadfiles[i]->numlumps);
 
 #ifdef HAVE_DISCORDRPC
@@ -728,6 +732,27 @@ static UINT16 W_CheckForPatchSkinMarkerInPwad(UINT16 wadid, UINT16 startlump)
 	return INT16_MAX; // not found
 }
 
+//
+// WORLDWIDE: retouched frames for a skin, preceded by an 'R_SKIN' marker
+// (main files only, see R_AddSkinRetouches)
+//
+static UINT16 W_CheckForRetouchMarkerInPwad(UINT16 wadid, UINT16 startlump)
+{
+	UINT16 i;
+	const char *R_SKIN = "R_SKIN";
+	lumpinfo_t *lump_p;
+
+	// scan forward, start at <startlump>
+	if (startlump < wadfiles[wadid]->numlumps)
+	{
+		lump_p = wadfiles[wadid]->lumpinfo + startlump;
+		for (i = startlump; i < wadfiles[wadid]->numlumps; i++, lump_p++)
+			if (memcmp(lump_p->name,R_SKIN,6)==0)
+				return i;
+	}
+	return INT16_MAX; // not found
+}
+
 static void R_LoadSkinSprites(UINT16 wadnum, UINT16 *lump, UINT16 *lastlump, skin_t *skin)
 {
 	UINT16 newlastlump;
@@ -742,6 +767,8 @@ static void R_LoadSkinSprites(UINT16 wadnum, UINT16 *lump, UINT16 *lastlump, ski
 	newlastlump = W_CheckForSkinMarkerInPwad(wadnum,*lump);
 	if (newlastlump < *lastlump) *lastlump = newlastlump;
 	newlastlump = W_CheckForPatchSkinMarkerInPwad(wadnum,*lump);
+	if (newlastlump < *lastlump) *lastlump = newlastlump;
+	newlastlump = W_CheckForRetouchMarkerInPwad(wadnum,*lump);
 	if (newlastlump < *lastlump) *lastlump = newlastlump;
 	newlastlump = W_CheckNumForNamePwad("S_START",wadnum,*lump);
 	if (newlastlump < *lastlump) *lastlump = newlastlump;
@@ -1211,6 +1238,9 @@ next_token:
 		R_LoadSkinSprites(wadnum, &lump, &lastlump, skin);
 		//ST_LoadFaceGraphics(skinnum); -- nah let's do this elsewhere
 
+		// WORLDWIDE: the retouched frames were made for the frames this replaces
+		R_DropSkinRetouch(skin);
+
 		R_FlushTranslationColormapCache();
 
 		if (mainfile == false)
@@ -1220,3 +1250,226 @@ next_token:
 }
 
 #undef SYMBOLCONVERT
+
+// ==========================================================================
+// WORLDWIDE: retouched skin frames
+// ==========================================================================
+//
+// A main file may carry, for a skin, frames retouched by hand (worldwide.pk3:
+// Knuckles' muzzle in Sonic's skin tone, Metal Sonic's eyes in red), each in an
+// R_SKIN folder at the end of the file:
+//
+//   skins/knuckles_rt/R_SKIN     "name = knuckles"
+//   skins/knuckles_rt/STINA1     same name, size and offsets as the frame it
+//   ...                          retouches; only the pixels differ
+//
+// They never enter skin->sprites[]: the game reads numframes there (animation,
+// P_GetSkinSprite2, Lua), and those must not change. They live apart, in
+// skin->retouch, which only the drawing code asks for, through R_SkinSpriteDef,
+// while cv_skinretouch (a local option, saved, never sent) is on.
+//
+// The frames are checked when the file loads: every one must replace a frame of
+// the skin with the same name, size and offsets, else none is used. The
+// definitions are built the first time they are drawn, so with the option off
+// nothing is allocated. A P_SKIN added later (an addon) drops them.
+
+static UINT8 R_RetouchSprite2(const char *name)
+{
+	UINT8 sprite2;
+	for (sprite2 = 0; sprite2 < free_spr2; sprite2++)
+		if (!memcmp(name, spr2names[sprite2], 4))
+			return sprite2;
+	return NUMPLAYERSPRITES;
+}
+
+// The base lump that a retouched frame replaces: the one with its 8-letter name
+// among the angles of its frame (a double name like STINA2A8 sits at both).
+static lumpnum_t R_RetouchBaseLump(const spritedef_t *def, UINT8 frame, const char *name)
+{
+	UINT8 a;
+	if (frame >= def->numframes)
+		return LUMPERROR;
+	for (a = 0; a < 16; a++)
+	{
+		lumpnum_t lp = def->spriteframes[frame].lumppat[a];
+		if (lp == LUMPERROR)
+			continue;
+		if (!memcmp(wadfiles[WADFILENUM(lp)]->lumpinfo[LUMPNUM(lp)].name, name, 8))
+			return lp;
+	}
+	return LUMPERROR;
+}
+
+static boolean R_RetouchHeader(UINT16 wad, UINT16 lump, softwarepatch_t *patch)
+{
+	UINT8 head[PNG_HEADER_SIZE];
+	size_t len = W_LumpLengthPwad(wad, lump);
+	if (len <= 8 || W_ReadLumpHeaderPwad(wad, lump, head, sizeof head, 0) < sizeof head)
+		return false;
+	if (Picture_IsLumpPNG(head, len))
+		return false; // a Doom patch, both of them, so that the sizes can be compared
+	M_Memcpy(patch, head, 8); // width, height, leftoffset, topoffset
+	return true;
+}
+
+static const char *R_CheckSkinRetouch(skin_t *skin, UINT16 wad, UINT16 start, UINT16 end)
+{
+	UINT16 l;
+	if (start >= end)
+		return "no frames";
+	for (l = start; l < end; l++)
+	{
+		const char *name = wadfiles[wad]->lumpinfo[l].name;
+		UINT8 sprite2 = R_RetouchSprite2(name);
+		UINT8 frame = R_Char2Frame(name[4]);
+		lumpnum_t base;
+		softwarepatch_t a, b;
+
+		if (sprite2 == NUMPLAYERSPRITES)
+			return "unknown sprite";
+		base = R_RetouchBaseLump(&skin->sprites[sprite2], frame, name);
+		if (base == LUMPERROR)
+			return "frame not in the skin";
+		if (!R_RetouchHeader(wad, l, &a) || !R_RetouchHeader(WADFILENUM(base), LUMPNUM(base), &b))
+			return "not a Doom patch";
+		if (a.width != b.width || a.height != b.height
+			|| a.leftoffset != b.leftoffset || a.topoffset != b.topoffset)
+			return "size or offsets differ";
+	}
+	return NULL;
+}
+
+static void R_DropSkinRetouch(skin_t *skin)
+{
+	if (skin->retouch)
+	{
+		size_t i;
+		for (i = 0; i < NUMPLAYERSPRITES*2; i++)
+			if (skin->retouch[i].spriteframes)
+				Z_Free(skin->retouch[i].spriteframes);
+		Z_Free(skin->retouch);
+		skin->retouch = NULL;
+	}
+	skin->retouchwad = skin->retouchstart = skin->retouchend = 0;
+}
+
+static void R_AddSkinRetouches(UINT16 wadnum)
+{
+	UINT16 lump, lastlump = 0;
+
+	while ((lump = W_CheckForRetouchMarkerInPwad(wadnum, lastlump)) != INT16_MAX)
+	{
+		const char *marker = wadfiles[wadnum]->lumpinfo[lump].fullname;
+		const char *slash = strrchr(marker, '/');
+		size_t folder = slash ? (size_t)(slash - marker) + 1 : 0;
+		size_t size = W_LumpLengthPwad(wadnum, lump);
+		char *buf = malloc(size + 1);
+		char *stoken, *value;
+		skin_t *skin = NULL;
+		UINT16 end;
+		const char *why;
+
+		lastlump = lump + 1;
+		if (!buf)
+			I_Error("R_AddSkinRetouches: No more free memory\n");
+
+		// "name = <skin>", the skin's own name
+		M_Memcpy(buf, W_CacheLumpNumPwad(wadnum, lump, PU_CACHE), size);
+		buf[size] = '\0';
+		stoken = strtok(buf, "\r\n= ");
+		value = strtok(NULL, "\r\n= ");
+		if (stoken && value && !stricmp(stoken, "name"))
+		{
+			INT32 skinnum;
+			strlwr(value);
+			skinnum = R_SkinAvailableEx(value, false);
+			if (skinnum != -1)
+				skin = skins[skinnum];
+		}
+		free(buf);
+		if (!skin)
+			continue; // not a skin of this game: nothing to retouch
+
+		// its frames: the marker's folder, up to an empty lump or another marker
+		for (end = lump + 1; end < wadfiles[wadnum]->numlumps; end++)
+		{
+			const lumpinfo_t *l = &wadfiles[wadnum]->lumpinfo[end];
+			if (!l->size || strncmp(l->fullname, marker, folder)
+				|| !memcmp(l->name, "R_SKIN", 6) || !memcmp(l->name, "S_SKIN", 6) || !memcmp(l->name, "P_SKIN", 6))
+				break;
+		}
+
+		why = R_CheckSkinRetouch(skin, wadnum, lump + 1, end);
+		if (why)
+		{
+			CONS_Alert(CONS_WARNING, "Retouched frames for '%s' not used (%s)\n", skin->name, why);
+			continue;
+		}
+
+		R_DropSkinRetouch(skin);
+		skin->retouchwad = wadnum;
+		skin->retouchstart = lump + 1;
+		skin->retouchend = end;
+		lastlump = end;
+		CONS_Debug(DBG_SETUP, "R_AddSkinRetouches: %u retouched frames for '%s'\n", end - lump - 1, skin->name);
+	}
+}
+
+// The skin's definitions with each retouched frame in place of its base lump.
+// Same frames, angles, flips and lumpid (size and offsets checked equal).
+static void R_BuildSkinRetouch(skin_t *skin)
+{
+	spritedef_t *rt = (spritedef_t *)(Z_Calloc(NUMPLAYERSPRITES*2 * sizeof (spritedef_t), PU_STATIC, NULL));
+	size_t i;
+	UINT16 l;
+
+	for (i = 0; i < NUMPLAYERSPRITES*2; i++)
+	{
+		size_t n = skin->sprites[i].numframes;
+		rt[i].numframes = n;
+		if (!n)
+			continue;
+		rt[i].spriteframes = (spriteframe_t *)(Z_Malloc(n * sizeof (spriteframe_t), PU_STATIC, NULL));
+		M_Memcpy(rt[i].spriteframes, skin->sprites[i].spriteframes, n * sizeof (spriteframe_t));
+#ifdef ROTSPRITE
+		{
+			size_t f;
+			for (f = 0; f < n; f++)
+				memset(rt[i].spriteframes[f].rotated, 0, sizeof rt[i].spriteframes[f].rotated);
+		}
+#endif
+	}
+
+	for (l = skin->retouchstart; l < skin->retouchend; l++)
+	{
+		const char *name = wadfiles[skin->retouchwad]->lumpinfo[l].name;
+		UINT8 sprite2 = R_RetouchSprite2(name);
+		UINT8 frame = R_Char2Frame(name[4]);
+		lumpnum_t base = R_RetouchBaseLump(&skin->sprites[sprite2], frame, name);
+		spriteframe_t *fr = &rt[sprite2].spriteframes[frame];
+		UINT8 a;
+
+		for (a = 0; a < 16; a++)
+			if (fr->lumppat[a] == base)
+				fr->lumppat[a] = ((lumpnum_t)skin->retouchwad << 16) + l;
+	}
+
+	skin->retouch = rt;
+}
+
+spritedef_t *R_SkinSpriteDef(skin_t *skin, UINT8 spr2)
+{
+	if (cv_skinretouch.value && skin->retouchend > skin->retouchstart)
+	{
+		if (!skin->retouch)
+			R_BuildSkinRetouch(skin);
+		return &skin->retouch[spr2];
+	}
+	return &skin->sprites[spr2];
+}
+
+// The HUD faces are cached once (ST_LoadFaceGraphics): take them again.
+void R_SkinRetouch_OnChange(void)
+{
+	ST_ReloadSkinFaceGraphics();
+}

@@ -28,3 +28,6 @@
 #Appveyor
 /appveyor.yml -crlf -whitespace
 # Other
+
+# worldwide.pk3 sources (release/build_worldwide_pk3.py): kept byte for byte
+/assets/worldwide/** -text

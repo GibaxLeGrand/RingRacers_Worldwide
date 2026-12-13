@@ -16,7 +16,7 @@
 #include "byteptr.h"
 #include "d_clisrv.h" // SV_StopServer, SV_ResetServer
 #include "d_main.h" // srb2home, D_StartTitle
-#include "d_netcmd.h" // cv_playername
+#include "d_netcmd.h" // cv_playername, cv_antigrief
 #include "doomstat.h"
 #include "g_demo.h"
 #include "g_game.h"
@@ -1609,11 +1609,28 @@ static void K_ArcadeShareTimer(void)
 		CV_StealthSetValue(&cv_arcadecheckpoint, arcade.timercheckpoint);
 }
 
+// No antigrief in the arcade's netgames (Gibax, 2026-12-14: "desactive le
+// car le timer fait ce taff"). The game's own made a cabinet nobody drove
+// spectate after its 30 s standing still (P_CheckRaceGriefing, from two
+// people in a race), before its timer could run out. The timer ends an idle
+// run on its own. Only the server sends that spectate, so the host's value is
+// the one that counts. The arcade writes no config, so this Off is never
+// saved: NORMAL GAME's config brings the game's value back.
+static void K_ArcadeNoAntigrief(void)
+{
+	if (cv_antigrief.value == 0)
+		return;
+
+	CV_StealthSet(&cv_antigrief, "Off");
+	CONS_Printf("arcade: antigrief off, the timer ends an idle run\n");
+}
+
 static void K_ArcadeTurnOn(void)
 {
 	arcade.active = true;
 	K_ArcadeStockNetcode();
 	K_ArcadeShareTimer();
+	K_ArcadeNoAntigrief();
 	K_ArcadeToTitle();
 	K_ArcadeWriteDefaultIni();
 	K_ArcadeApplyUnlocks();

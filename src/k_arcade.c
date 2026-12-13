@@ -46,6 +46,9 @@
 #include "st_stuff.h" // faceprefix
 #include "v_video.h"
 
+// cvars.cpp: the seconds a checkpoint gives the race timer, the host's.
+extern consvar_t cv_arcadecheckpoint;
+
 #define ARCADE_INI "arcade.ini"
 #define ARCADE_DAT "arcade.dat"
 
@@ -98,6 +101,10 @@ static const char arcade_default_ini[] =
 	"match_bots = off\n"
 	"match_bot_count = 7\n"
 	"match_bots_together = yes\n"
+	"\n"
+	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
+	"# race, the cabinet that hosts it decides.\n"
+	"timer_checkpoint = 30\n"
 	"\n"
 	"# Typed as a password in the game's menus (Extras > Password) turns the\n"
 	"# arcade mode on. Its service screen (a test key) quits the game.\n"
@@ -193,6 +200,7 @@ static struct
 	UINT8 botlevel;        // Match Race bots: 0 none, else their level (1 to MAXBOTDIFFICULTY)
 	UINT8 botcount;        // how many, with the people
 	boolean botstogether;  // and with several people too
+	UINT8 timercheckpoint; // the race timer's seconds for a checkpoint
 	arcadekeys_t start, coin, test;
 	char code[ARCADE_MAXCODE+1];
 
@@ -528,6 +536,14 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 			arcade.freeplay = false;
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: mode is freeplay or coin, not \"%s\"\n", value);
+	}
+	else if (!strcmp(k, "timer_checkpoint"))
+	{
+		const INT32 n = atoi(value);
+		if (n >= 1 && n <= 99)
+			arcade.timercheckpoint = (UINT8)n;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: timer_checkpoint is 1 to 99 seconds, not \"%s\"\n", value);
 	}
 	else if (!strcmp(k, "coins_per_credit"))
 	{
@@ -1254,8 +1270,9 @@ static void K_ArcadeUptime(void)
 
 //
 // The race's timer (spec, 3): one for each player, Time Over at 0. Gibax,
-// 2026-12-13: each checkpoint passed gives 35 seconds (instead of 99 again
-// at each lap), and the timer goes past 99 with them; it shows 99 at most,
+// 2026-12-13: each checkpoint passed gives seconds (instead of 99 again at
+// each lap: 35, then 30 and an arcade.ini setting, timer_checkpoint, the
+// netvar arcade_checkpoint), and the timer goes past 99 with them; it shows 99 at most,
 // until it is back under (98, 97...). Then, 99 being too easy to keep: 60
 // at the start, and one of its seconds every 1.1 real seconds (the spec's
 // 1.2 before). A checkpoint is the game's grading point: each checkpoint
@@ -1271,7 +1288,6 @@ static void K_ArcadeUptime(void)
 #define ARCADE_TIMERSECOND (TICRATE * 11 / 5) // 77 half tics: 1.1 s
 #define ARCADE_TIMERSTARTSECONDS 60
 #define ARCADE_TIMERSTART (ARCADE_TIMERSTARTSECONDS * ARCADE_TIMERSECOND)
-#define ARCADE_TIMERCHECKPOINT (35 * ARCADE_TIMERSECOND)
 
 // Races only (not Battle, not the bonus or Sealed Star rounds, not Time
 // Trial, which keeps the game's own clock), people only (a bot has no
@@ -1324,9 +1340,10 @@ void K_ArcadeRaceTimerThink(player_t *player)
 	if (player->gradingpointnum > player->arcadepoints)
 	{
 		const UINT16 passed = (UINT16)(player->gradingpointnum - player->arcadepoints);
-		player->arcadetimer += passed * ARCADE_TIMERCHECKPOINT;
+		const UINT32 seconds = (UINT32)passed * (UINT32)cv_arcadecheckpoint.value;
+		player->arcadetimer += seconds * ARCADE_TIMERSECOND;
 		CONS_Debug(DBG_GAMELOGIC, "arcade: player %u, checkpoint: +%u s\n",
-			(unsigned)(n + 1), (unsigned)(passed * 35));
+			(unsigned)(n + 1), (unsigned)seconds);
 	}
 	player->arcadepoints = player->gradingpointnum;
 
@@ -1500,10 +1517,21 @@ static void K_ArcadeStockNetcode(void)
 	CONS_Printf("arcade: worldwide off, the game's own netcode\n");
 }
 
+// The race timer's seconds for a checkpoint, from this cabinet's ini: its
+// own games', and those it hosts (set before its server starts, so that a
+// joining cabinet gets it with the netvars). A joined cabinet counts with
+// its host's until it leaves.
+static void K_ArcadeShareTimer(void)
+{
+	if (cv_arcadecheckpoint.value != arcade.timercheckpoint)
+		CV_StealthSetValue(&cv_arcadecheckpoint, arcade.timercheckpoint);
+}
+
 static void K_ArcadeTurnOn(void)
 {
 	arcade.active = true;
 	K_ArcadeStockNetcode();
+	K_ArcadeShareTimer();
 	K_ArcadeToTitle();
 	K_ArcadeWriteDefaultIni();
 	K_ArcadeApplyUnlocks();
@@ -1523,6 +1551,7 @@ void K_ArcadeInit(void)
 	arcade.botlevel = 0;
 	arcade.botcount = 7;
 	arcade.botstogether = true;
+	arcade.timercheckpoint = 30;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
 	K_ArcadeParseKeys("test_keys", ARCADE_DEFAULT_TEST, &arcade.test);
@@ -1929,6 +1958,7 @@ static void K_ArcadeMapVote_f(void)
 	// game starts them (D_MapChange). The players are added on the first
 	// tic, before the vote that follows them.
 	K_ArcadeStockNetcode();
+	K_ArcadeShareTimer();
 	SV_SpawnServer();
 
 	if (!Playing() || !server)
@@ -2343,6 +2373,7 @@ static void K_ArcadeLobby_f(void)
 		return;
 
 	K_ArcadeStockNetcode();
+	K_ArcadeShareTimer();
 	SV_SpawnServer();
 
 	if (!Playing() || !server || !netgame)

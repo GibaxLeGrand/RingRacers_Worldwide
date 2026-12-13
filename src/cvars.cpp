@@ -619,6 +619,13 @@ consvar_t cv_sleep = Server("cpusleep", "1").min_max(0, 1000/TICRATE);
 void Worldwide_OnChange(void);
 consvar_t cv_worldwide = Server("worldwide", "On").on_off().onchange_noinit(Worldwide_OnChange);
 
+// WORLDWIDE: the arcade mode's race timer, the seconds a checkpoint gives
+// (k_arcade.c; Gibax, 2026-12-13: 30, an arcade.ini setting). A netvar: a
+// LAN race's cabinets all count with the host's, which a joining cabinet
+// gets and gives back when it leaves (CV_RevertNetVars). The arcade sets it
+// from its ini; never in the config.
+consvar_t cv_arcadecheckpoint = NetVar("arcade_checkpoint", "30").min_max(1, 99).dont_save();
+
 
 //
 // Netvars - synced in netgames, also saved.

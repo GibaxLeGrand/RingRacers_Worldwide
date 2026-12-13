@@ -202,6 +202,11 @@ static struct
 	arcadecontinue_t continuing;
 	UINT8 continuepos;
 
+	// The game's map vote, opened from the menus: due on the console's
+	// buffer, and for which gametype.
+	boolean votepending;
+	INT16 votegametype;
+
 	// A press of Start or Test on the title or during an attract demo, acted
 	// on by the title's ticker.
 	boolean pendingstart;
@@ -1184,11 +1189,14 @@ INT32 K_ArcadeRaceTimerSeconds(const player_t *player)
 // The mode
 //
 
+static void K_ArcadeMapVote_f(void);
+
 // What a session leaves behind, cleared when it starts and when it ends.
 static void K_ArcadeClearSession(void)
 {
 	arcade.continuing = CONTINUE_NONE;
 	arcade.continuepos = 0;
+	arcade.votepending = false;
 }
 
 static void K_ArcadeToTitle(void)
@@ -1224,6 +1232,8 @@ void K_ArcadeInit(void)
 	// Read even with the mode off: its code turns it on.
 	K_ArcadeReadPairs(ARCADE_INI, K_ArcadeApplyIni);
 	K_ArcadeReadPairs(ARCADE_DAT, K_ArcadeApplyDat);
+
+	COM_AddCommand("arcademapvote", K_ArcadeMapVote_f);
 
 	if (M_CheckParm("-arcade"))
 		K_ArcadeTurnOn();
@@ -1461,6 +1471,64 @@ static void K_ArcadeSetRules(void)
 	CV_StealthSetValue(&cv_dummygpencore, 0);
 }
 
+// A Match Race starts on the game's own map vote (Gibax, 2026-12-10; spec 3:
+// three courses and a random one), as each of its rounds goes on to it. The
+// level select would start it on a map (M_LevelSelected); here, its server
+// and its players start with no map, then the vote.
+static void K_ArcadeStartMapVote(INT16 gt)
+{
+	// The level select's own settings for a Match Race (M_LevelSelectInit),
+	// Encore off for good (spec 3).
+	CV_StealthSet(&cv_kartbot, cv_dummymatchbots.string);
+	CV_StealthSet(&cv_kartencore, "Off");
+	CV_StealthSet(&cv_kartspeed, cv_dummykartspeed.string);
+
+	// The LAN's host: its game is open to the other cabinets, as Host Game's.
+	levellist.newgametype = gt;
+	levellist.netgame = arcade.lanhost;
+
+	// As M_LevelSelected: the wipe, and this machine's server stopped, set
+	// for the gametype (gamestate GS_NULL from here, so that closing the
+	// menus does not start the title).
+	multiplayer = true;
+	M_MenuToLevelPreamble((UINT8)max(0, cv_splitplayers.value - 1), false);
+	restoreMenu = NULL; // after the game, the title
+	M_ClearMenus(true);
+
+	// The server and the vote, out of the menus' ticker: from the console's
+	// buffer, where the game itself finishes a map change (TryRunTics) and
+	// joins a game (connect). Starting a server waits on its own connection,
+	// which takes the menus' lock.
+	arcade.votegametype = gt;
+	arcade.votepending = true;
+	COM_BufAddText("arcademapvote\n");
+}
+
+// "arcademapvote": the arcade's own, and only when it is due.
+static void K_ArcadeMapVote_f(void)
+{
+	if (!arcade.active || !arcade.votepending)
+		return;
+
+	arcade.votepending = false;
+
+	// This machine's server and its players, as the first map change of a
+	// game starts them (D_MapChange). The players are added on the first
+	// tic, before the vote that follows them.
+	SV_SpawnServer();
+
+	if (!Playing() || !server)
+	{
+		CONS_Alert(CONS_ERROR, "arcade: the map vote's game did not start\n");
+		K_ArcadeToTitle();
+		D_StartTitle();
+		return;
+	}
+
+	CONS_Printf("arcade: %s, the map vote\n", gametypes[arcade.votegametype]->name);
+	D_SetupVote(arcade.votegametype);
+}
+
 // The mode with the most votes, a draw drawn at random. A player who has
 // not voted when the time runs out votes where their cursor is.
 static void K_ArcadeModeResolve(void)
@@ -1495,6 +1563,14 @@ static void K_ArcadeModeResolve(void)
 
 	K_ArcadeSetRules();
 	itemOn = winner;
+
+	// Match Race: the game's map vote, not its cup and course screens.
+	if (ARCADE_ModeMenu[winner].mvar1 == 0 && ARCADE_ModeMenu[winner].mvar2 == GT_RACE)
+	{
+		CONS_Printf("arcade: Match Race won the vote\n");
+		K_ArcadeStartMapVote(GT_RACE);
+		return;
+	}
 
 	ARCADE_ModeMenu[winner].itemaction.routine(0);
 

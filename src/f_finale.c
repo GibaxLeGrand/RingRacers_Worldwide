@@ -2131,7 +2131,10 @@ void F_TitleScreenDrawer(void)
 				V_DrawFixedPatch(0, chary, FRACUNIT, 0, kts_eggman, eggColormap);
 				V_DrawFixedPatch(0, chary, FRACUNIT, 0, kts_tails, tailsColormap);
 
-				V_DrawFixedPatch(0, (worldwide ? -ww_logolift : 0) * FRACUNIT, FRACUNIT, 0, kts_bumper, NULL);
+				// WORLDWIDE: the arcade lifts the logo for its PRESS START, and
+				// draws none under its reveals (k_arcade.c).
+				if (!K_ArcadeRevealShown())
+					V_DrawFixedPatch(0, (worldwide ? -ww_logolift : -K_ArcadeTitleLogoLift()) * FRACUNIT, FRACUNIT, 0, kts_bumper, NULL);
 
 				if (worldwide && kts_wwfront != NULL)
 					V_DrawFixedPatch(0, 0, FRACUNIT, 0, kts_wwfront, NULL);

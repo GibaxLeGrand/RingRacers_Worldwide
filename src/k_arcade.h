@@ -63,6 +63,15 @@ boolean K_ArcadeActive(void);
     starts. */
 boolean K_ArcadeHoldsTitle(void);
 
+/** Whether one of the arcade's reveals covers the screen: the title and its
+    demos draw their logo under none (Gibax, 2026-12-14: "cache le logo sous
+    l'écran"). */
+boolean K_ArcadeRevealShown(void);
+
+/** How far the arcade lifts the stock title's logo, in pixels (0 with the
+    mode off): room under it for PRESS START and the credits. */
+INT32 K_ArcadeTitleLogoLift(void);
+
 /** The operator's code, typed as a password (lowercase): turns the mode on.
     True when it was the code. */
 boolean K_ArcadeTryCode(const char *password);

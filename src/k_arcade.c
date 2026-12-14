@@ -1102,6 +1102,8 @@ static tic_t arcade_revealstart;  // I_GetTime() of the first one's start; 0 whi
 static INT32 arcade_revealstep;   // the roulette's last picture, for its tick
 static UINT8 arcade_revealsounds; // 1: the explosion sounded; 2: the prize's jingle too
 static boolean arcade_revealshots; // the test's screenshots (arcaderevealtest shots)
+static boolean arcade_revealtitleshot; // the test's first: the bare title, its reveals waiting
+static tic_t arcade_titleseen;    // when that title was first seen
 static UINT8 arcade_revealshot;   // the current one's screenshots taken
 
 static boolean K_ArcadeRevealOn(void);
@@ -1784,8 +1786,9 @@ static void Got_ArcadeCmd(const UINT8 **cp, INT32 playernum);
 // The reveals' test (2026-12-14, for Gibax to see them): one of each in
 // the queue, nothing won -- a new follower, one again, a level's character
 // and color, a level's cup and color, a color alone, Hidden Palace, the last
-// level's everything. With "shots", the game's screenshots of each: its
-// capsule, its explosion, its prize. A command line can give it:
+// level's everything. With "shots", the game's screenshots: first the bare
+// title (its logo, PRESS START and the credits), then three of each reveal
+// -- its capsule, its explosion, its prize. A command line can give it:
 // +arcaderevealtest shots.
 static INT16 K_ArcadeFirstUnlockable(arcadeowned_t list, const char *want)
 {
@@ -1819,6 +1822,8 @@ static void K_ArcadeRevealTest_f(void)
 	}
 
 	arcade_revealshots = (COM_Argc() > 1 && !stricmp(COM_Argv(1), "shots"));
+	arcade_revealtitleshot = arcade_revealshots;
+	arcade_titleseen = 0;
 
 	if (fol >= 0)
 	{
@@ -1858,7 +1863,7 @@ static void K_ArcadeRevealTest_f(void)
 	K_ArcadeRevealAdd(&r);
 
 	CONS_Printf("arcaderevealtest: %u reveals queued, nothing won%s\n",
-		(unsigned)(arcade_numreveals - before), arcade_revealshots ? ", 3 screenshots of each" : "");
+		(unsigned)(arcade_numreveals - before), arcade_revealshots ? ", the bare title's screenshot, then 3 of each" : "");
 }
 
 void K_ArcadeInit(void)
@@ -4101,27 +4106,50 @@ static void K_ArcadeDrawLevel(void)
 		V_DrawThinString(8, 54, f|V_GREENMAP, arcade.news);
 }
 
-static void K_ArcadeDrawCredits(void)
+// The title's logo lifted (f_finale.c), and PRESS START then the credits
+// under it, centered (Gibax, 2026-12-14: "Bouge le crédit/freeplay en
+// dessous de press any button, que tu bouge un peu en dessous du titre").
+// The stock logo goes down to y 197 (KTSBUMPR1: its letters end there), so
+// it rises 26 pixels, about Worldwide's 24 for its banner: PRESS START at
+// 174, the credits at 187.
+#define ARCADE_TITLE_LOGOLIFT 26
+#define ARCADE_PRESSSTART_Y (BASEVIDHEIGHT - 26)
+#define ARCADE_TITLECREDITS_Y (BASEVIDHEIGHT - 13)
+
+INT32 K_ArcadeTitleLogoLift(void)
 {
-	const INT32 f = V_SNAPTOBOTTOM|V_SNAPTORIGHT;
-	// Above the game's frame counter (showfps), which takes the bottom right
-	// corner: in the first test it hid FREE PLAY.
-	const INT32 x = BASEVIDWIDTH - 8, y = BASEVIDHEIGHT - 26;
+	return arcade.active ? ARCADE_TITLE_LOGOLIFT : 0;
+}
+
+// The credits: under PRESS START on the title and its demos, in the bottom
+// right corner on the session's screens.
+static void K_ArcadeDrawCredits(boolean title)
+{
+	const INT32 f = V_SNAPTOBOTTOM|(title ? 0 : V_SNAPTORIGHT);
+	// Off the title, above the game's frame counter (showfps), which takes
+	// the bottom right corner: in the first test it hid FREE PLAY.
+	const INT32 x = title ? BASEVIDWIDTH/2 : BASEVIDWIDTH - 8;
+	const INT32 y = title ? ARCADE_TITLECREDITS_Y : BASEVIDHEIGHT - 26;
+	const char *text;
 
 	if (arcade.freeplay)
-		V_DrawRightAlignedThinString(x, y, f, "FREE PLAY");
+		text = "FREE PLAY";
 	else if (arcade.coins > 0)
-		V_DrawRightAlignedThinString(x, y, f,
-			va("CREDIT %u  %u/%u", (unsigned)arcade.credits, (unsigned)arcade.coins, (unsigned)arcade.coinspercredit));
+		text = va("CREDIT %u  %u/%u", (unsigned)arcade.credits, (unsigned)arcade.coins, (unsigned)arcade.coinspercredit);
 	else
-		V_DrawRightAlignedThinString(x, y, f, va("CREDIT %u", (unsigned)arcade.credits));
+		text = va("CREDIT %u", (unsigned)arcade.credits);
+
+	if (title)
+		V_DrawCenteredThinString(x, y, f, text);
+	else
+		V_DrawRightAlignedThinString(x, y, f, text);
 }
 
 static void K_ArcadeDrawPressStart(void)
 {
 	if (K_ArcadeBlinkOn())
 	{
-		V_DrawCenteredMenuString(BASEVIDWIDTH/2, BASEVIDHEIGHT - 40, V_SNAPTOBOTTOM,
+		V_DrawCenteredMenuString(BASEVIDWIDTH/2, ARCADE_PRESSSTART_Y, V_SNAPTOBOTTOM,
 			arcade.freeplay ? "PRESS START"
 			: (arcade.credits > 0) ? "PRESS ANY BUTTON" : "INSERT COIN");
 	}
@@ -4232,6 +4260,11 @@ static boolean K_ArcadeRevealPlace(void)
 static boolean K_ArcadeRevealOn(void)
 {
 	return (arcade_numreveals > 0 && arcade_revealstart != 0 && K_ArcadeRevealPlace());
+}
+
+boolean K_ArcadeRevealShown(void)
+{
+	return (arcade_numreveals > 0 && !arcade_revealtitleshot && K_ArcadeRevealPlace());
 }
 
 static void K_ArcadeRevealNext(void)
@@ -4541,6 +4574,23 @@ static void K_ArcadeDrawReveal(void)
 	}
 
 	now = I_GetTime();
+
+	// The test's first screenshot: the title as it is without a reveal, a
+	// moment after it shows, PRESS START on. The reveals wait for it.
+	if (arcade_revealtitleshot)
+	{
+		if (gamestate != GS_TITLESCREEN || menuactive || demo.playback)
+			return;
+		if (arcade_titleseen == 0)
+			arcade_titleseen = now;
+		if (now - arcade_titleseen >= 3*TICRATE/2 && K_ArcadeBlinkOn())
+		{
+			M_ScreenShot();
+			arcade_revealtitleshot = false;
+		}
+		return;
+	}
+
 	if (arcade_revealstart == 0)
 	{
 		arcade_revealstart = now;
@@ -4677,7 +4727,7 @@ static void K_ArcadeDrawScreens(void)
 		if (arcade.phase == ARCADE_FLOW
 			&& ((arcade.stage == STAGE_CHARS && currentMenu == &PLAY_CharSelectDef)
 			|| currentMenu == &ARCADE_ContinueDef))
-			K_ArcadeDrawCredits();
+			K_ArcadeDrawCredits(false);
 		return;
 	}
 
@@ -4693,10 +4743,11 @@ static void K_ArcadeDrawScreens(void)
 
 	if (title && arcade.phase == ARCADE_SERVICE)
 		K_ArcadeDrawService();
-	else if (arcade_numreveals == 0 || !K_ArcadeRevealPlace())
+	else if (!K_ArcadeRevealShown())
 		K_ArcadeDrawPressStart(); // not under a reveal's texts
 
-	K_ArcadeDrawCredits();
+	// In the corner on the service screen, its own texts in the middle.
+	K_ArcadeDrawCredits(!(title && arcade.phase == ARCADE_SERVICE));
 }
 
 void K_ArcadeDrawer(void)

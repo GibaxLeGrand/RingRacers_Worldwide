@@ -913,7 +913,8 @@ server (`WORLDWIDE.md` §9):
 - `skinretouch On|Off`: the retouched frames of `worldwide.pk3`, Knuckles'
   muzzle in Sonic's skin tone and red eyes for Metal Sonic, drawn on this
   screen only and never sent (`WORLDWIDE.md` 9.36); *Options > Video >
-  Retouched Sprites*. Off by default. On `retouches-2.4` only, not merged.
+  Retouched Sprites*. On by default (9.37); merged into `alpha-2.4` on
+  2026-12-14.
 
 ## Usage cheat sheet
 

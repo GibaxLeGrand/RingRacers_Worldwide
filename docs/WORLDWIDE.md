@@ -10756,6 +10756,9 @@ checks that each side loaded the dubs it was given.*
 
 ### 9.36 Retouched sprites: Knuckles' muzzle and Metal Sonic's eyes, an option
 
+> ⚠ **On by default and merged since 9.37.** What follows says Off and
+> not merged: true when written, that night.
+
 Gibax: "Modif les sprites de Knuckles et metal sonic : Knuckles : mets sa
 peau à peu près à la même couleur que Sonic (peau museau). Metal Sonic :
 dans ses yeux remplaces le blanc par du rouge. Ensuite tu mets dans
@@ -10827,3 +10830,28 @@ Worldwide.pk3 et hop", then "et aussi, fait en sorte que ça soit un toggle".
 - *Not seen*: character select, the dialogues and the waiting screen.
   Gibax has seen the frames on previews, not yet in the game. **Not
   merged**: the merge and the default wait for Gibax.
+
+### 9.37 Retouched sprites on by default, merged
+
+Gibax, on 2026-12-14 in the morning, after the test's crops: "Mets-le On par
+défaut et fusionne".
+
+- **The default**: `skinretouch` goes from Off to On (`cvars.cpp`,
+  `c62bf9027`). Nothing else changes: the setting is still only visual and
+  local, and turning it off in *Options > Video* gives the game's frames
+  back. No alpha build had the variable, so every player starts with it
+  On. The only config that holds `skinretouch "Off"` is the copy used for
+  9.36's test: `CV_SaveVariables` writes every saved variable, at its
+  default or not (9.2).
+- **Merged**: `alpha-2.4` had not moved since `retouches-2.4` was cut from
+  it (`fb0353c03`), so the merge is a fast-forward to `c62bf9027`, pushed
+  on his word. The push built CI run 49237136683, green on every target
+  (Windows release and dev, Linux GCC release and dev, Flatpak, Alpine,
+  the Fedora, Arch and Ubuntu 24.04 tarballs).
+- *Not merged with it*: `manettes`, `arcade-2.4` and `online-fixes-2.4`
+  are still apart. `manettes` also adds to `worldwide.pk3`: when it
+  merges, its files go in `assets/worldwide.lst` before the `console` line
+  (the consoles' variant is that prefix), the `_rt` folders after it, and
+  the pk3 is rebuilt by `release/build_worldwide_pk3.py`.
+- *Not seen*: the default On in the game, character select with the
+  retouched frames, the dialogues and the waiting screen.

@@ -575,11 +575,40 @@ static boolean M_HandlePressStart(setup_player_t *p, UINT8 num)
 	return false;
 }
 
+// WORLDWIDE: the arcade mode's first step, in place of the profiles: the
+// player's gamepad layout (k_arcade.c). No going back: the seat is paid.
+static void M_HandleCSelectLayout(setup_player_t *p, UINT8 num)
+{
+	const UINT8 realnum = num;
+
+	if (cv_splitdevice.value)
+		num = 0;
+
+	if (menucmd[num].dpad_ud != 0 || menucmd[num].dpad_lr != 0)
+	{
+		K_ArcadeLayoutMove(realnum, (menucmd[num].dpad_ud != 0) ? menucmd[num].dpad_ud : menucmd[num].dpad_lr);
+		S_StartSound(NULL, sfx_s3k5b);
+		M_SetMenuDelay(num);
+	}
+	else if (M_MenuConfirmPressed(num))
+	{
+		p->mdepth = CSSTEP_CHARS;
+		S_StartSound(NULL, sfx_s3k63);
+		M_SetMenuDelay(num);
+	}
+}
+
 static boolean M_HandleCSelectProfile(setup_player_t *p, UINT8 num)
 {
 	const UINT8 maxp = PR_GetNumProfiles() -1;
 	UINT8 realnum = num;	// Used for profile when using splitdevice.
 	UINT8 i;
+
+	if (K_ArcadeActive())
+	{
+		M_HandleCSelectLayout(p, num);
+		return false;
+	}
 
 	if (cv_splitdevice.value)
 		num = 0;
@@ -964,7 +993,15 @@ static boolean M_HandleCharacterGrid(setup_player_t *p, UINT8 num)
 
 		M_SetMenuDelay(num);
 	}
-	else if (M_MenuBackPressed(num) && !K_ArcadeActive()) // WORLDWIDE: no going back, in the arcade mode
+	else if (M_MenuBackPressed(num) && K_ArcadeActive())
+	{
+		// WORLDWIDE: back to the gamepad layouts, in the arcade mode; no
+		// further.
+		p->mdepth = CSSTEP_PROFILE;
+		S_StartSound(NULL, sfx_s3k5b);
+		M_SetMenuDelay(num);
+	}
+	else if (M_MenuBackPressed(num)) // WORLDWIDE: not in the arcade mode, above
 	{
 		// for profiles / gameplay, exit out of the menu instantly,
 		// we don't want to go to the input detection menu.
@@ -1526,7 +1563,8 @@ static void M_MPConfirmCharacterSelection(void)
 }
 
 // WORLDWIDE: the arcade mode (k_arcade.c). A player who started the session
-// or joined it comes in on their device, as Guest, straight to the
+// or joined it comes in on their device, as Guest, on the profiles' step,
+// where they choose their gamepad layout (Gibax, 2026-12-14), then the
 // characters.
 // (A profile from a USB stick or an SD card will have them go through the
 // profiles first.)
@@ -1543,7 +1581,8 @@ void M_CharacterSelectSeat(UINT8 num, INT32 device)
 	PR_ApplyProfile(PROFILE_GUEST, num);
 	M_SetupProfileGridPos(p);
 	p->changeselect = 0;
-	p->mdepth = CSSTEP_CHARS;
+	p->mdepth = CSSTEP_PROFILE;
+	K_ArcadeLayoutSeat(num);
 	p->delay = MENUDELAYTIME;
 	M_SetMenuDelay(num);
 

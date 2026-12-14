@@ -116,6 +116,15 @@ void K_ArcadeMenuTicker(void);
     on the mode. */
 void K_ArcadeCharactersDone(void);
 
+/** The character select's first step, in the arcade mode, in place of the
+    profiles: each player's gamepad layout. Seat: a player who sits down
+    starts on the first layout; Move: d > 0 (down or right) is the next
+    one, d < 0 (up or left) the one before; Draw: their card's layout, the gamepad
+    and its controls (x, y: the card's). */
+void K_ArcadeLayoutSeat(UINT8 num);
+void K_ArcadeLayoutMove(UINT8 num, INT32 d);
+void K_ArcadeDrawLayout(UINT8 num, INT32 x, INT32 y);
+
 /** Over everything but the console: the title's overlays, the session's
     timers. */
 void K_ArcadeDrawer(void);

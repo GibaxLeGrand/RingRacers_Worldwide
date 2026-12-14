@@ -65,8 +65,9 @@ extern consvar_t cv_arcadecheckpoint;
 #define ARCADE_XP_COIN 50 // a coin or credit (spec, 5.2)
 
 // The session's timers (spec, 2).
-#define ARCADE_CHARSTIME (60*TICRATE)
-#define ARCADE_CONTROLSTIME (15*TICRATE) // each player's gamepad layout (Gibax, 2026-12-13)
+// The characters, with each player's gamepad layout as their first step:
+// the 60 s they had, and the 15 s the layouts had on their own screen.
+#define ARCADE_CHARSTIME (75*TICRATE)
 #define ARCADE_LANTIME (30*TICRATE)
 #define ARCADE_LANSEARCHTIME (3*TICRATE) // the search before this cabinet opens its lobby
 #define ARCADE_MODETIME (20*TICRATE)
@@ -119,6 +120,10 @@ static const char arcade_default_ini[] =
 	"# yes or no.\n"
 	"screen_tilt = no\n"
 	"\n"
+	"# The gamepad each player's card shows on the character select, where\n"
+	"# they choose their controls: modern, or saturn (the game's Saturn pad).\n"
+	"controls_pad = modern\n"
+	"\n"
 	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
 	"# race, the cabinet that hosts it decides.\n"
 	"timer_checkpoint = 30\n"
@@ -162,7 +167,6 @@ typedef enum
 {
 	STAGE_NONE,
 	STAGE_CHARS,  // the game's character select, where the players join
-	STAGE_CONTROLS, // each player's gamepad layout
 	STAGE_LAN,    // the wait for the other cabinets on the LAN
 	STAGE_MODE,   // the vote on the mode
 	STAGE_GPLEVEL, // a Grand Prix's level: its bots, and its XP
@@ -246,9 +250,10 @@ static struct
 	UINT8 gplevel;
 	UINT8 gpwinner;
 
-	// Each player's gamepad layout, and whether they chose it.
+	// Each player's gamepad layout, chosen on the character select, and the
+	// pad its card shows (controls_pad = saturn: the game's Saturn pad).
 	UINT8 layoutpos[MAXSPLITSCREENPLAYERS];
-	boolean layoutok[MAXSPLITSCREENPLAYERS];
+	boolean saturnpad;
 
 	// The service screen.
 	UINT8 serviceitem;
@@ -625,6 +630,16 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 			arcade.voicechoice = false;
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: voice_choice is yes or default, not \"%s\"\n", value);
+	}
+	else if (!strcmp(k, "controls_pad"))
+	{
+		K_ArcadeLower(value);
+		if (!strcmp(value, "modern"))
+			arcade.saturnpad = false;
+		else if (!strcmp(value, "saturn"))
+			arcade.saturnpad = true;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: controls_pad is modern or saturn, not \"%s\"\n", value);
 	}
 	else if (!strcmp(k, "screen_tilt"))
 	{
@@ -1938,6 +1953,8 @@ static void K_ArcadeRevealTest_f(void)
 		(unsigned)(arcade_numreveals - before), arcade_revealshots ? ", the bare title's screenshot, then 3 of each" : "");
 }
 
+static void K_ArcadeControlsTest_f(void);
+
 void K_ArcadeInit(void)
 {
 	memset(&arcade, 0, sizeof arcade);
@@ -1966,6 +1983,7 @@ void K_ArcadeInit(void)
 	COM_AddCommand("arcadelobby", K_ArcadeLobby_f);
 	COM_AddCommand("arcadejoined", K_ArcadeJoined_f);
 	COM_AddCommand("arcaderevealtest", K_ArcadeRevealTest_f);
+	COM_AddCommand("arcadecontrolstest", K_ArcadeControlsTest_f);
 	RegisterNetXCmd(XD_ARCADE, Got_ArcadeCmd);
 
 	if (M_CheckParm("-arcade"))
@@ -3204,9 +3222,16 @@ static void Got_ArcadeCmd(const UINT8 **cp, INT32 playernum)
 }
 
 //
-// The controls (Gibax, 2026-12-13): after the characters, each player picks
-// how their gamepad drives, one of three layouts. The keyboard keeps its own
-// keys. The game's own layout (g_input.c) is the first.
+// The controls (Gibax, 2026-12-13): each player picks how their gamepad
+// drives, one of four layouts. The keyboard keeps its own keys. The game's
+// own layout (g_input.c) is the first. Since 2026-12-14 the choice is the
+// character select's first step, in place of the profiles (Gibax: "sur
+// l'écran de selection des persos, comme les profils, en fait tu le fais à
+// la place des profils de base, avec maybe un ptit schéma"): the player's
+// card shows a gamepad made of the game's own button glyphs, each button
+// the layout uses colored as its control. controls_pad = saturn shows the
+// game's Saturn pad instead (the input display's). The layouts are applied
+// when the characters are done; until then the menus keep the game's.
 //
 
 #define ARCADE_PAD_A (KEY_JOY1+0)
@@ -3226,15 +3251,35 @@ typedef enum
 	NUMLAYOUTS
 } arcadelayout_t;
 
-static const struct
+static const char *const arcade_layoutnames[NUMLAYOUTS] = {
+	"STANDARD", "STANDARD 2", "TRIGGERS", "BUMPERS",
+};
+
+// The gamepad's buttons the layouts use, and what each one does.
+typedef enum
 {
-	const char *name;
-	const char *lines[4];
-} arcade_layouts[NUMLAYOUTS] = {
-	{"STANDARD", {"A  GAS", "X  BRAKE", "LT ITEM", "RT DRIFT"}},
-	{"STANDARD 2", {"A  GAS", "X  BRAKE", "LB ITEM", "RB DRIFT"}},
-	{"TRIGGERS", {"RT GAS", "X  BRAKE", "A  ITEM", "LT DRIFT"}},
-	{"BUMPERS",  {"A  GAS", "X  BRAKE", "B  ITEM", "LB/RB DRIFT"}},
+	PADBTN_A, PADBTN_B, PADBTN_X, PADBTN_Y,
+	PADBTN_LB, PADBTN_RB, PADBTN_LT, PADBTN_RT,
+	NUMPADBTNS
+} arcadepadbtn_t;
+
+typedef enum
+{
+	PADACT_NONE, PADACT_GAS, PADACT_BRAKE, PADACT_ITEM, PADACT_DRIFT,
+	NUMPADACTS
+} arcadepadact_t;
+
+static const UINT8 arcade_layoutacts[NUMLAYOUTS][NUMPADBTNS] = {
+	//  A             B             X              Y            LB            RB            LT            RT
+	{PADACT_GAS,  PADACT_NONE, PADACT_BRAKE, PADACT_NONE, PADACT_NONE,  PADACT_NONE,  PADACT_ITEM,  PADACT_DRIFT}, // STANDARD
+	{PADACT_GAS,  PADACT_NONE, PADACT_BRAKE, PADACT_NONE, PADACT_ITEM,  PADACT_DRIFT, PADACT_NONE,  PADACT_NONE},  // STANDARD 2
+	{PADACT_ITEM, PADACT_NONE, PADACT_BRAKE, PADACT_NONE, PADACT_NONE,  PADACT_NONE,  PADACT_DRIFT, PADACT_GAS},   // TRIGGERS
+	{PADACT_GAS,  PADACT_ITEM, PADACT_BRAKE, PADACT_NONE, PADACT_DRIFT, PADACT_DRIFT, PADACT_NONE,  PADACT_NONE},  // BUMPERS
+};
+
+// Each control's color on the gamepad, and its word's under it.
+static const UINT16 arcade_padactcolor[NUMPADACTS] = {
+	SKINCOLOR_GREY, SKINCOLOR_GREEN, SKINCOLOR_RED, SKINCOLOR_BANANA, SKINCOLOR_BLUE,
 };
 
 // A layout's controls: the game's defaults, the gamepad's buttons (their
@@ -3276,140 +3321,144 @@ static void K_ArcadeLayoutControls(UINT8 layout, INT32 (*c)[MAXINPUTMAPPING])
 	}
 }
 
-static boolean K_ArcadeControlsInput(INT32 ch);
-static void K_ArcadeDrawControls(void);
-
-static menuitem_t ARCADE_ControlsMenu[] =
+static UINT8 K_ArcadeLayoutOf(UINT8 num)
 {
-	{IT_SPACE, NULL, NULL, NULL, {NULL}, 0, 0},
-};
-
-static menu_t ARCADE_ControlsDef = {
-	sizeof (ARCADE_ControlsMenu) / sizeof (menuitem_t),
-	NULL,
-	0,
-	ARCADE_ControlsMenu,
-	0, 0,
-	0, 0,
-	MBF_CANTRESTORE,
-	NULL,
-	1, 5,
-	K_ArcadeDrawControls,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	K_ArcadeControlsInput
-};
-
-static void K_ArcadeOpenControls(void)
-{
-	UINT8 i;
-
-	memset(arcade.layoutpos, 0, sizeof arcade.layoutpos);
-	memset(arcade.layoutok, 0, sizeof arcade.layoutok);
-
-	// The presses that ended the characters do not choose here.
-	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
-		menucmd[i].delay = MENUDELAYTIME;
-
-	ARCADE_ControlsDef.lastOn = 0;
-	M_SetupNextMenu(&ARCADE_ControlsDef, false);
+	return (num < MAXSPLITSCREENPLAYERS && arcade.layoutpos[num] < NUMLAYOUTS) ? arcade.layoutpos[num] : 0;
 }
 
-// Everyone chose, or the time is up (a player who did not choose keeps the
-// layout under their cursor): each layout is applied, then the LAN wait.
+void K_ArcadeLayoutSeat(UINT8 num)
+{
+	if (num < MAXSPLITSCREENPLAYERS)
+		arcade.layoutpos[num] = LAYOUT_STANDARD;
+}
+
+void K_ArcadeLayoutMove(UINT8 num, INT32 d)
+{
+	if (num < MAXSPLITSCREENPLAYERS && d != 0)
+		arcade.layoutpos[num] = (UINT8)((K_ArcadeLayoutOf(num) + NUMLAYOUTS + ((d > 0) ? 1 : -1)) % NUMLAYOUTS);
+}
+
+// The characters are done (or their time is up: a player still on this
+// step keeps the layout under their cursor): each layout is applied.
 // Nothing applies a profile's controls again during the session: a
 // connection does only with no profile at all (cv_currprofile -1,
 // CL_ConnectToServer), and the arcade's players are Guest.
-static void K_ArcadeControlsDone(void)
+static void K_ArcadeApplyLayouts(void)
 {
 	INT32 controls[num_gamecontrols][MAXINPUTMAPPING];
 	UINT8 i;
 
 	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
 	{
-		const UINT8 layout = (arcade.layoutpos[i] < NUMLAYOUTS) ? arcade.layoutpos[i] : 0;
+		const UINT8 layout = K_ArcadeLayoutOf(i);
 
 		K_ArcadeLayoutControls(layout, controls);
 		G_ApplyControlScheme(i, controls);
-		CONS_Printf("arcade: P%u drives with the %s layout\n", (unsigned)(i + 1),
-			arcade_layouts[layout].name);
+		CONS_Printf("arcade: P%u drives with the %s layout\n", (unsigned)(i + 1), arcade_layoutnames[layout]);
 	}
-
-	K_ArcadeOpenLanWait();
 }
 
-static boolean K_ArcadeControlsInput(INT32 ch)
+static UINT8 *K_ArcadePadColormap(arcadepadact_t act)
 {
-	boolean allchose = true;
+	return R_GetTranslationColormap(TC_RAINBOW, arcade_padactcolor[act], GTC_CACHE);
+}
+
+// One button glyph of the game's tooltips (graphics/Menus/Tooltip Buttons/
+// Controllers/Generic, 16 by 18), in a control's color.
+static void K_ArcadeDrawGlyph(INT32 x, INT32 y, const char *name, arcadepadact_t act)
+{
+	V_DrawMappedPatch(x, y, 0, W_CachePatchName(name, PU_CACHE), K_ArcadePadColormap(act));
+}
+
+// The face buttons: each glyph is the same diamond of four, its own button
+// lit. Each circle sits at the same place in all four (A at the bottom, B
+// on the right, X on the left, Y at the top), so a diamond with several
+// buttons lit, each in its control's color, is drawn circle by circle.
+static void K_ArcadeDrawPadFace(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS])
+{
+	static const struct { arcadepadbtn_t btn; const char *glyph; UINT8 rx, ry, rw, rh; } circles[4] = {
+		{PADBTN_A, "TLG_A", 5, 10, 6, 8},
+		{PADBTN_B, "TLG_B", 10, 5, 6, 6},
+		{PADBTN_X, "TLG_X", 0, 5, 6, 6},
+		{PADBTN_Y, "TLG_Y", 5, 0, 6, 6},
+	};
 	UINT8 i;
 
-	(void)ch;
+	// None lit: Y's diamond, its Y from A's.
+	V_DrawScaledPatch(x, y, 0, W_CachePatchName("TLG_Y", PU_CACHE));
+	V_SetClipRect((x + 5) << FRACBITS, y << FRACBITS, 6 << FRACBITS, 6 << FRACBITS, 0);
+	V_DrawScaledPatch(x, y, 0, W_CachePatchName("TLG_A", PU_CACHE));
+	V_ClearClipRect();
 
-	for (i = 0; i < setup_numplayers && i < MAXSPLITSCREENPLAYERS; i++)
+	for (i = 0; i < 4; i++)
 	{
-		if (arcade.layoutok[i])
+		const arcadepadact_t act = (arcadepadact_t)acts[circles[i].btn];
+
+		if (act == PADACT_NONE)
 			continue;
 
-		allchose = false;
-
-		if (menucmd[i].delay > 0)
-			continue;
-
-		if (menucmd[i].dpad_lr != 0 || menucmd[i].dpad_ud != 0)
-		{
-			const INT32 d = (menucmd[i].dpad_lr != 0) ? menucmd[i].dpad_lr : menucmd[i].dpad_ud;
-			arcade.layoutpos[i] = (UINT8)((arcade.layoutpos[i] + NUMLAYOUTS + ((d > 0) ? 1 : -1)) % NUMLAYOUTS);
-			S_StartSound(NULL, sfx_s3k5b);
-			M_SetMenuDelay(i);
-		}
-		else if (M_MenuConfirmPressed(i) || M_MenuButtonPressed(i, MBT_START))
-		{
-			arcade.layoutok[i] = true;
-			S_StartSound(NULL, sfx_s3k63);
-			M_SetMenuDelay(i);
-		}
+		V_SetClipRect((x + circles[i].rx) << FRACBITS, (y + circles[i].ry) << FRACBITS,
+			circles[i].rw << FRACBITS, circles[i].rh << FRACBITS, 0);
+		K_ArcadeDrawGlyph(x, y, circles[i].glyph, act);
+		V_ClearClipRect();
 	}
-
-	// Everyone chose: no more waiting, the ticker applies the layouts.
-	if (allchose)
-		arcade.stageleft = 0;
-
-	return true;
 }
 
-static void K_ArcadeDrawControls(void)
+// A modern gamepad: the triggers and shoulder buttons above, the stick and
+// the d-pad (steering, gray) on the left, the face buttons on the right.
+static void K_ArcadeDrawModernPad(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS])
 {
-	const INT32 boxw = 280, boxh = 130;
-	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 34;
-	const INT32 cellw = boxw / MAXSPLITSCREENPLAYERS;
-	const UINT8 n = min(setup_numplayers, MAXSPLITSCREENPLAYERS);
-	const INT32 left = BASEVIDWIDTH/2 - (n * cellw)/2;
-	UINT8 i, l;
+	K_ArcadeDrawGlyph(x, y, "TLG_L2", (arcadepadact_t)acts[PADBTN_LT]);
+	K_ArcadeDrawGlyph(x + 14, y, "TLG_L1", (arcadepadact_t)acts[PADBTN_LB]);
+	K_ArcadeDrawGlyph(x + 34, y, "TLG_R1", (arcadepadact_t)acts[PADBTN_RB]);
+	K_ArcadeDrawGlyph(x + 48, y, "TLG_R2", (arcadepadact_t)acts[PADBTN_RT]);
+	K_ArcadeDrawGlyph(x + 2, y + 14, "TLG_L3", PADACT_NONE);
+	K_ArcadeDrawGlyph(x + 18, y + 20, "TLG_DP", PADACT_NONE);
+	K_ArcadeDrawPadFace(x + 44, y + 16, acts);
+}
 
-	V_DrawFill(x, y, boxw, boxh, 159);
-	V_DrawCenteredMenuString(BASEVIDWIDTH/2, y + 6, 0, "CONTROLS");
+// The game's Saturn pad (the input display's, PR2, 62 by 46), each of the
+// gamepad's buttons where the game's own defaults put it (g_input.c: A is
+// A, B is B, X is X, Y is C, LB is Y, RB is Z, LT is L, RT is R), lit in
+// its control's color.
+static void K_ArcadeDrawSaturnPad(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS])
+{
+	static const char letters[NUMPADBTNS] = {'A', 'B', 'X', 'C', 'Y', 'Z', 'L', 'R'};
+	UINT8 i;
 
-	for (i = 0; i < n; i++)
+	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2CONT", PU_CACHE));
+	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2PADN", PU_CACHE));
+	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2BTS", PU_CACHE));
+
+	for (i = 0; i < NUMPADBTNS; i++)
 	{
-		const UINT8 layout = (arcade.layoutpos[i] < NUMLAYOUTS) ? arcade.layoutpos[i] : 0;
-		const INT32 cx = left + i*cellw + cellw/2;
-		const INT32 hl = arcade.layoutok[i] ? V_GREENMAP : V_YELLOWMAP;
+		const arcadepadact_t act = (arcadepadact_t)acts[i];
 
-		V_DrawCenteredThinString(cx, y + 26, V_YELLOWMAP, va("P%u", (unsigned)(i + 1)));
-		V_DrawCenteredThinString(cx, y + 40, hl,
-			arcade.layoutok[i] ? arcade_layouts[layout].name : va("< %s >", arcade_layouts[layout].name));
-
-		for (l = 0; l < 4; l++)
-			V_DrawCenteredThinString(cx, y + 56 + l*10, 0, arcade_layouts[layout].lines[l]);
-
-		if (arcade.layoutok[i])
-			V_DrawCenteredThinString(cx, y + 100, V_GREENMAP, "OK");
+		V_DrawMappedPatch(x, y, 0,
+			W_CachePatchName(va("PR2BT%c%s", letters[i], (act != PADACT_NONE) ? "B" : ""), PU_CACHE),
+			K_ArcadePadColormap(act));
 	}
+}
 
-	V_DrawCenteredThinString(BASEVIDWIDTH/2, y + boxh - 12, V_GRAYMAP,
-		"LEFT / RIGHT: CHOOSE   A: OK   (GAMEPAD)");
+// A player's card on the character select's first step (k_menudraw.c,
+// M_DrawCharSelectPreview): x, y its own. The layout's name, right of the
+// card's letter; the gamepad; the controls' words in their colors.
+void K_ArcadeDrawLayout(UINT8 num, INT32 x, INT32 y)
+{
+	const UINT8 layout = K_ArcadeLayoutOf(num);
+	const INT32 namex = (num & 1) ? x + 22 : x + 43; // the letter is on the right for B and D
+
+	V_DrawCenteredThinString(namex, y + 26, V_YELLOWMAP, arcade_layoutnames[layout]);
+
+	if (arcade.saturnpad)
+		K_ArcadeDrawSaturnPad(x + 2, y + 31, arcade_layoutacts[layout]);
+	else
+		K_ArcadeDrawModernPad(x + 1, y + 38, arcade_layoutacts[layout]);
+
+	V_DrawThinString(x + 6, y + 78, V_GREENMAP, "GAS");
+	V_DrawThinString(x + 34, y + 78, V_REDMAP, "BRAKE");
+	V_DrawThinString(x + 6, y + 87, V_YELLOWMAP, "ITEM");
+	V_DrawThinString(x + 34, y + 87, V_BLUEMAP, "DRIFT");
 }
 
 void K_ArcadeCharactersDone(void)
@@ -3425,8 +3474,137 @@ void K_ArcadeCharactersDone(void)
 			CV_StealthSet(&cv_playername[i], skins[s]->realname);
 	}
 
-	// Each player's gamepad layout, then the LAN wait.
-	K_ArcadeOpenControls();
+	// Each player's gamepad layout, chosen on the character select's first
+	// step, then the LAN wait.
+	K_ArcadeApplyLayouts();
+	K_ArcadeOpenLanWait();
+}
+
+//
+// The controls' test (2026-12-14, for Gibax to see them): from the arcade's
+// title, its character select with P1 seated and no credit paid; P1's card
+// in each layout, with the modern pad then the Saturn pad; then the title's
+// service screen. With "shots", a screenshot of each. Nothing is saved and
+// nothing is applied: the title follows. A command line can give it:
+// +arcadecontrolstest shots.
+//
+
+static UINT8 arcade_ctltest;       // 0: off; else its step
+static tic_t arcade_ctltestnext;   // the step's time
+static boolean arcade_ctltestshots;
+static boolean arcade_ctltestpad;  // the cabinet's own controls_pad, put back after
+static INT32 arcade_ctltestdevice; // P1's device, put back after
+
+static void K_ArcadeOpenService(void);
+
+#define CTLTEST_SHOTS (2*NUMLAYOUTS) // the modern pad's, then the Saturn pad's
+
+static void K_ArcadeControlsTestTick(void)
+{
+	const tic_t now = I_GetTime();
+
+	if (arcade_ctltest == 0 || now < arcade_ctltestnext)
+		return;
+
+	if (arcade_ctltest == 1)
+	{
+		// The title, no menu over it: its character select, as a press
+		// would open it, but no credit paid.
+		if (gamestate != GS_TITLESCREEN || menuactive || arcade.phase != ARCADE_TITLE)
+			return;
+
+		arcade.phase = ARCADE_FLOW;
+		arcade.stage = STAGE_NONE;
+		K_ArcadeClearSession();
+		K_ArcadeEnterMenus(&PLAY_CharSelectDef);
+		arcade_ctltest = 2;
+		arcade_ctltestnext = now + TICRATE;
+	}
+	else if (arcade_ctltest == 2)
+	{
+		if (currentMenu != &PLAY_CharSelectDef || menutransition.tics != 0 || menutransition.dest != 0)
+			return;
+
+		arcade_ctltestdevice = G_GetDeviceForPlayer(0);
+		M_CharacterSelectSeat(0, KEYBOARD_MOUSE_DEVICE);
+		arcade_ctltestpad = arcade.saturnpad;
+		arcade_ctltest = 3;
+		arcade_ctltestnext = now + TICRATE;
+	}
+	else if (arcade_ctltest < 3 + 2*CTLTEST_SHOTS)
+	{
+		// Two steps a picture: set it, then its screenshot a moment later.
+		const UINT8 n = (UINT8)((arcade_ctltest - 3) / 2);
+
+		if (currentMenu != &PLAY_CharSelectDef)
+		{
+			CONS_Alert(CONS_WARNING, "arcadecontrolstest: the character select closed\n");
+			arcade.saturnpad = arcade_ctltestpad;
+			G_SetDeviceForPlayer(0, arcade_ctltestdevice);
+			arcade_ctltest = 0;
+			return;
+		}
+
+		if ((arcade_ctltest - 3) % 2 == 0)
+		{
+			arcade.saturnpad = (n >= NUMLAYOUTS);
+			arcade.layoutpos[0] = (UINT8)(n % NUMLAYOUTS);
+		}
+		else if (arcade_ctltestshots)
+			M_ScreenShot();
+
+		arcade_ctltest++;
+		arcade_ctltestnext = now + TICRATE/3;
+	}
+	else if (arcade_ctltest == 3 + 2*CTLTEST_SHOTS)
+	{
+		// Back to the title, as a session's end goes; nothing applied.
+		arcade.saturnpad = arcade_ctltestpad;
+		memset(setup_player, 0, sizeof setup_player);
+		setup_numplayers = 0;
+		G_SetDeviceForPlayer(0, arcade_ctltestdevice);
+		K_ArcadeToTitle();
+		M_ClearMenus(false);
+		arcade_ctltest++;
+		arcade_ctltestnext = now + TICRATE;
+	}
+	else if (arcade_ctltest == 4 + 2*CTLTEST_SHOTS)
+	{
+		if (gamestate != GS_TITLESCREEN || menuactive)
+			return;
+
+		K_ArcadeOpenService();
+		arcade_ctltest++;
+		arcade_ctltestnext = now + TICRATE/2;
+	}
+	else if (arcade_ctltest == 5 + 2*CTLTEST_SHOTS)
+	{
+		if (arcade_ctltestshots)
+			M_ScreenShot();
+		arcade_ctltest++;
+		arcade_ctltestnext = now + TICRATE/3;
+	}
+	else
+	{
+		K_ArcadeToTitle();
+		arcade_ctltest = 0;
+		CONS_Printf("arcadecontrolstest: done\n");
+	}
+}
+
+static void K_ArcadeControlsTest_f(void)
+{
+	if (!arcade.active)
+	{
+		CONS_Printf("arcadecontrolstest: the arcade mode is off\n");
+		return;
+	}
+
+	arcade_ctltestshots = (COM_Argc() > 1 && !stricmp(COM_Argv(1), "shots"));
+	arcade_ctltest = 1;
+	arcade_ctltestnext = I_GetTime() + 2*TICRATE; // the title settled first
+	CONS_Printf("arcadecontrolstest: P1's card in the %d layouts, the modern pad then the Saturn pad, then the service screen%s\n",
+		NUMLAYOUTS, arcade_ctltestshots ? ", a screenshot of each" : "");
 }
 
 //
@@ -3735,8 +3913,6 @@ static arcadestage_t K_ArcadeStageOf(const menu_t *m)
 {
 	if (m == &PLAY_CharSelectDef)
 		return STAGE_CHARS;
-	if (m == &ARCADE_ControlsDef)
-		return STAGE_CONTROLS;
 	if (m == &ARCADE_LanDef)
 		return STAGE_LAN;
 	if (m == &ARCADE_ModeDef)
@@ -3755,7 +3931,6 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 	switch (stage)
 	{
 		case STAGE_CHARS: return ARCADE_CHARSTIME;
-		case STAGE_CONTROLS: return ARCADE_CONTROLSTIME;
 		case STAGE_LAN: return ARCADE_LANTIME;
 		case STAGE_MODE: return ARCADE_MODETIME;
 		case STAGE_GPLEVEL: return ARCADE_GPLEVELTIME;
@@ -3768,6 +3943,8 @@ static tic_t K_ArcadeStageTime(arcadestage_t stage)
 void K_ArcadeMenuTicker(void)
 {
 	arcadestage_t stage;
+
+	K_ArcadeControlsTestTick();
 
 	if (!arcade.active || arcade.phase != ARCADE_FLOW || !menuactive)
 		return;
@@ -3844,12 +4021,6 @@ void K_ArcadeMenuTicker(void)
 	{
 		case STAGE_CHARS:
 			M_CharacterSelectForceReady();
-			break;
-
-		case STAGE_CONTROLS:
-			// Once; again a second later if the screen is still there.
-			K_ArcadeControlsDone();
-			arcade.stageleft = TICRATE;
 			break;
 
 		case STAGE_LAN:
@@ -4156,6 +4327,8 @@ boolean K_ArcadeResponder(event_t *ev)
 
 void K_ArcadeTitleTicker(void)
 {
+	K_ArcadeControlsTestTick();
+
 	if (!arcade.active || gamestate != GS_TITLESCREEN || menuactive)
 		return;
 

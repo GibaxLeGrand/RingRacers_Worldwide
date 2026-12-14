@@ -2076,8 +2076,14 @@ static void M_DrawCharSelectPreview(UINT8 num)
 		}
 	}
 
+	// WORLDWIDE: the arcade mode's gamepad layouts, in place of the profiles
+	// (k_arcade.c).
+	if (p->mdepth == CSSTEP_PROFILE && K_ArcadeActive())
+	{
+		K_ArcadeDrawLayout(num, x, y);
+	}
 	// Profile selection
-	if (p->mdepth == CSSTEP_PROFILE)
+	else if (p->mdepth == CSSTEP_PROFILE)
 	{
 		INT16 px = x+12;
 		INT16 py = y+48 - p->profilen*12 +

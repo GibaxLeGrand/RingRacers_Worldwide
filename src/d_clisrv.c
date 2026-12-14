@@ -7887,7 +7887,15 @@ boolean TryRunTics(tic_t realtics)
 	// player sees and acts in is ahead of what the server has confirmed. Every
 	// pass, unconditionally: the world was put back at the top of this function,
 	// and leaving it there would show the player the past.
-	if (K_RollbackTwoClock() > 0)
+	//
+	// Not while a level is still being set up: P_LoadLevel has put the new
+	// map's objects in, but the players get their bodies (P_InitPlayers), the
+	// bots, the timer and the replay only in P_PostLoadLevel, which only the
+	// loop above runs, on the first tic it is let run. A tic guessed before
+	// that ran every thinker with players[].mo NULL, at every map load;
+	// Obj_WPZTurbineThinker reads p->mo unchecked and the client crashed on
+	// RR_BLIZZARDPEAKS' first tic (notes, critique-online, 14/12 wwturbine).
+	if (K_RollbackTwoClock() > 0 && levelloading == false)
 	{
 		K_RollbackSpeculate();
 

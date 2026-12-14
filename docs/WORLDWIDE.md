@@ -10853,5 +10853,14 @@ défaut et fusionne".
   merges, its files go in `assets/worldwide.lst` before the `console` line
   (the consoles' variant is that prefix), the `_rt` folders after it, and
   the pk3 is rebuilt by `release/build_worldwide_pk3.py`.
-- *Not seen*: the default On in the game, character select with the
-  retouched frames, the dialogues and the waiting screen.
+- **Seen** on 2026-12-14, with run 49237136683's exe and copies of the
+  2.4 data. At 09:39 a launch with a fresh config that never had the
+  variable saved `skinretouch "On"`: the default. At 10:03, character
+  select was captured twice, On then Off. Gibax was away from the PC and
+  agreed to simulated keys for this test ("Touches simulées, OK"). With
+  On, Knuckles' muzzle and Metal Sonic's red eyes show on the player's
+  card and on the grid's icon. With Off, both show the game's frames. The
+  logs have no "not used" line and no `I_Error`. The crops are in the
+  notes' `retouche/apercus/selection_persos_on_off.png`. Gibax: "Oui,
+  validé".
+- *Not seen*: the dialogues and the waiting screen.

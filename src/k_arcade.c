@@ -1957,12 +1957,19 @@ static void K_ArcadeToNormalGame(void)
 	S_StartSound(NULL, sfx_s3k63);
 }
 
-static void K_ArcadeCoin(void)
+// A coin, from its key. Its line in the log (2026-12-14): the coins were
+// the one XP of the machine's that left none, so a level reached on the
+// title -- 45 to 46 on cabinet A, 0 to 6 on the Steam Machine, before any
+// race -- could not be read back to them.
+static void K_ArcadeCoin(INT32 keynum)
 {
 	S_StartSound(NULL, sfx_itemup);
 
 	if (arcade.freeplay)
+	{
+		CONS_Printf("arcade: a coin (%s), free play: nothing\n", G_KeynumToString(keynum));
 		return;
+	}
 
 	if (++arcade.coins >= arcade.coinspercredit)
 	{
@@ -1971,6 +1978,8 @@ static void K_ArcadeCoin(void)
 			arcade.credits++;
 	}
 
+	CONS_Printf("arcade: a coin (%s): +%u XP, %u credit%s\n", G_KeynumToString(keynum),
+		(unsigned)ARCADE_XP_COIN, (unsigned)arcade.credits, (arcade.credits == 1) ? "" : "s");
 	K_ArcadeAddXP(ARCADE_XP_COIN); // a coin can reach a level too
 }
 
@@ -3919,7 +3928,7 @@ boolean K_ArcadeCoinResponder(event_t *ev)
 		return false;
 
 	// A credit, and nothing else: a button pressed with a credit goes on.
-	K_ArcadeCoin();
+	K_ArcadeCoin(ev->data1);
 	return true;
 }
 

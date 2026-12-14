@@ -910,6 +910,10 @@ server (`WORLDWIDE.md` §9):
 - `profilegyro`: each profile's steering by tilting the controller
   (`GIBAX=1:30`, the mode and the range in degrees), written by
   *Profiles > Accessibility*, "This Profile only".
+- `skinretouch On|Off`: the retouched frames of `worldwide.pk3`, Knuckles'
+  muzzle in Sonic's skin tone and red eyes for Metal Sonic, drawn on this
+  screen only and never sent (`WORLDWIDE.md` 9.36); *Options > Video >
+  Retouched Sprites*. Off by default. On `retouches-2.4` only, not merged.
 
 ## Usage cheat sheet
 

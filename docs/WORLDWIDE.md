@@ -10753,3 +10753,77 @@ checks that each side loaded the dubs it was given.*
   functions take the path they took before (`dubwads` 0; the harness's
   "neither" case reads identically), and the measuring machine was shared
   with another session's timed runs that night.*
+
+### 9.36 Retouched sprites: Knuckles' muzzle and Metal Sonic's eyes, an option
+
+Gibax: "Modif les sprites de Knuckles et metal sonic : Knuckles : mets sa
+peau à peu près à la même couleur que Sonic (peau museau). Metal Sonic :
+dans ses yeux remplaces le blanc par du rouge. Ensuite tu mets dans
+Worldwide.pk3 et hop", then "et aussi, fait en sorte que ça soit un toggle".
+
+- **What it changes**: with `skinretouch` On, Knuckles' muzzle is drawn in
+  Sonic's muzzle tones (401 frames), and the white of Metal Sonic's eyes in
+  red (321 frames). For Knuckles, every step was chosen by Gibax on
+  previews: the dark shade one step lighter ("un poil plus clair le
+  foncé"), the muzzle's shine at the lightest tone, and two spots lighter,
+  the muzzle's tip by the nose and the corner under the eye ("juste là").
+  The colour tables are in the notes' `retouche/outils/tables.py`, and
+  `build_rt.py` writes the frames. Every shape, size and offset is the
+  game's, checked by the build.
+- **The setting**: `skinretouch`, a player setting saved in the config,
+  **Off by default**. It is in *Options > Video*, "Retouched Sprites",
+  between *Screen Effect* and *Color Profile...*. The default was decided
+  for the night of 2026-12-13, and Gibax may change it (one line in
+  `cvars.cpp`).
+- **Local only**: the frames change on this screen alone. The setting is
+  never a net variable and is never written into a gamestate or a packet,
+  and `k_rollback.c` is not touched. Each player sees what their own
+  setting says, so a WORLDWIDE race and a stock server are the same with
+  it on or off.
+- **How**: `worldwide.pk3` carries `skins/knuckles_rt/` and
+  `skins/metalsonic_rt/`. Each folder opens with an `R_SKIN` marker naming
+  its skin (`name = knuckles`), followed by frames with the same 8-letter
+  names as the skin's own. At load (`R_AddSkinRetouches`, main files only,
+  after the P_SKINs), each frame must match a frame the skin uses: same
+  name, same width, height and offsets, and a Doom patch (not a PNG). One
+  frame that fails makes the whole folder unused, with a line in the log:
+  "Retouched frames for '<skin>' not used (<reason>)". A later P_SKIN for
+  that skin drops it too. The retouched set is a second array of sprite
+  definitions (`skin->retouch`), built the first time it is drawn.
+  `R_SkinSpriteDef` hands it out when the setting is on, at the six places
+  that draw a skin's frames:
+  - the world, in software (`r_things.cpp`) and OpenGL (`hw_main.c`);
+  - character select (`k_menudraw.c`);
+  - the waiting screen (`f_finale.c`);
+  - the HUD faces (`st_stuff.c`, reloaded when the setting changes);
+  - the dialogues (`k_dialogue.cpp`).
+  An S_SKIN or P_SKIN range also stops at an `R_SKIN`, and an empty folder
+  entry `skins/` before the `_rt` folders ends the range of 9.1's
+  `skins/sonicfix/P_SKIN`.
+- **Not covered**: a Lua HUD (`v.getSprite2Patch`, `lua_hudlib.c`) and the
+  3D models (`hw_md2.c`) still show the game's frames.
+- **Built** by `release/build_worldwide_pk3.py`, from `assets/worldwide/`
+  in the order of `assets/worldwide.lst`. The zip is deterministic (built
+  twice, the same md5) and keeps the 25 earlier entries first, unchanged.
+  Its console variant (`--console`) has the same 25 lumps as the current
+  console file, so the consoles need nothing new. `assets/worldwide.pk3`:
+  750 entries, 1,243,911 bytes, md5 `a0824efc…`. No pk3 or WAD in the 2.4
+  game folder, addons included, has an `R_SKIN`.
+- **Branch**: `retouches-2.4`, cut from `alpha-2.4` (`fb0353c03`).
+  `d15824ecf` added the option and the two folders, and `0554fa08f` set
+  Knuckles' last tones. Pushed on Gibax's word, CI run 49180626246 green
+  on every target.
+- **Tried** on 2026-12-14 from 01:37 to 01:40 (Paris), with that run's exe
+  and copies of the 2.4 data. The test is scripted from the console, with
+  no key pressed (the notes' `retouche/essai/`): RR_TestRun, the kart
+  turned to face the camera, and four captures per character (OpenGL Off,
+  OpenGL On, Software On, Software Off). Palette indices read on the HUD
+  face:
+  - Knuckles: Off 222, 225 and 229, his own; On 49, 221 and 227, Sonic's.
+  - Metal Sonic: red eyes only with On.
+  - Both renderers give the same result, and switching mid-race works.
+  - No "not used" line in either log.
+  The crops are in the notes' `retouche/apercus/essai_en_jeu_*.png`.
+- *Not seen*: character select, the dialogues and the waiting screen.
+  Gibax has seen the frames on previews, not yet in the game. **Not
+  merged**: the merge and the default wait for Gibax.

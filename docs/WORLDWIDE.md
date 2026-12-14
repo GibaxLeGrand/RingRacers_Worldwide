@@ -10923,8 +10923,16 @@ its buffer and only count past it.
 - Not changed: a predicting client still stops on the rollback's own guard
   past 512 KiB (`k_rollback.c` untouched). Its slots are bounded now as well:
   a state past 640 KiB no longer writes into the next slot before that guard.
-  `G_SaveGame` writes the length it gets without comparing it with its buffer;
-  the single-player archive is fixed-size and cannot reach it.
+- With bounded writes the cursor can now pass the end, so every place that
+  uses a length after an archive was read again: the join send, the dump,
+  `K_WriteSnapshot` and `K_WriteRawSnapshot` (their guards come before any
+  copy), `K_VerifyRawRestore` (it compares only when both lengths are equal,
+  so under the 512 KiB guard). The ACS stream's `p == end` was the one test
+  left. `P_SaveBufferRemaining` already returns 0 past the end. `G_SaveGame`
+  wrote the length it got without comparing it with its 2 KiB buffer: it now
+  refuses a length past it (the single-player archive is fixed-size and is
+  not expected to reach it). Replays archive Lua into their own buffer
+  outside any limit: unchanged.
 
 **To measure before it goes anywhere** -- the archive is on the rollback's
 validated path, though `k_rollback.c` is untouched: `rollback_test` before and

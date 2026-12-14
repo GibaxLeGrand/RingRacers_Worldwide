@@ -5553,7 +5553,16 @@ void G_SaveGame(void)
 
 		P_SaveGame(&save);
 
+		// The archive's writes stop at the end of the buffer and count past
+		// it (WORLDWIDE.md 9.39): a length past the buffer was never written.
 		length = save.p - save.buffer;
+		if (length > save.size)
+		{
+			CONS_Alert(CONS_ERROR, "Game not saved: %s bytes wanted, %s bytes of room\n",
+				sizeu1(length), sizeu2(save.size));
+			P_SaveBufferFree(&save);
+			return;
+		}
 		saved = FIL_WriteFile(savename, save.buffer, length);
 		P_SaveBufferFree(&save);
 	}

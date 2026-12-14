@@ -121,8 +121,8 @@ static const char arcade_default_ini[] =
 	"screen_tilt = no\n"
 	"\n"
 	"# The gamepad each player's card shows on the character select, where\n"
-	"# they choose their controls: modern, or saturn (the game's Saturn pad).\n"
-	"controls_pad = modern\n"
+	"# they choose their controls: saturn (the game's Saturn pad), or modern.\n"
+	"controls_pad = saturn\n"
 	"\n"
 	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
 	"# race, the cabinet that hosts it decides.\n"
@@ -251,7 +251,7 @@ static struct
 	UINT8 gpwinner;
 
 	// Each player's gamepad layout, chosen on the character select, and the
-	// pad its card shows (controls_pad = saturn: the game's Saturn pad).
+	// pad its card shows (controls_pad: the game's Saturn pad, or modern).
 	UINT8 layoutpos[MAXSPLITSCREENPLAYERS];
 	boolean saturnpad;
 
@@ -1967,6 +1967,7 @@ void K_ArcadeInit(void)
 	arcade.voicechoice = true;
 	arcade.voice[0] = '\0';
 	arcade.screentilt = false;
+	arcade.saturnpad = true;
 	arcade.timercheckpoint = 30;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
@@ -3228,10 +3229,12 @@ static void Got_ArcadeCmd(const UINT8 **cp, INT32 playernum)
 // character select's first step, in place of the profiles (Gibax: "sur
 // l'écran de selection des persos, comme les profils, en fait tu le fais à
 // la place des profils de base, avec maybe un ptit schéma"): the player's
-// card shows a gamepad made of the game's own button glyphs, each button
-// the layout uses colored as its control. controls_pad = saturn shows the
-// game's Saturn pad instead (the input display's). The layouts are applied
-// when the characters are done; until then the menus keep the game's.
+// card shows the game's Saturn pad (the input display's), each button the
+// layout uses colored as its control (Gibax, 2026-12-14, between it and a
+// modern gamepad: "je préfère le controlleur saturn si c'est ok, comme ça
+// on monte tout"). controls_pad = modern shows a modern gamepad made of the
+// game's own button glyphs instead. The layouts are applied when the
+// characters are done; until then the menus keep the game's.
 //
 
 #define ARCADE_PAD_A (KEY_JOY1+0)
@@ -3417,26 +3420,31 @@ static void K_ArcadeDrawModernPad(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS]
 	K_ArcadeDrawPadFace(x + 44, y + 16, acts);
 }
 
-// The game's Saturn pad (the input display's, PR2, 62 by 46), each of the
-// gamepad's buttons where the game's own defaults put it (g_input.c: A is
-// A, B is B, X is X, Y is C, LB is Y, RB is Z, LT is L, RT is R), lit in
-// its control's color.
+// The game's Saturn pad (the input display's, PR2, 62 by 46), half as big
+// again: its buttons are a few pixels, L and R a thin arc. Each of the
+// gamepad's buttons is where the game's own defaults put it (g_input.c: A
+// is A, B is B, X is X, Y is C, LB is Y, RB is Z, LT is L, RT is R), lit in
+// its control's color; the others, the d-pad and START gray. Never the
+// pressed buttons: L and R would be thinner still (seen 2026-12-14,
+// captures 0090-0093).
+#define ARCADE_SATURNSCALE (3*FRACUNIT/2)
+
 static void K_ArcadeDrawSaturnPad(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS])
 {
 	static const char letters[NUMPADBTNS] = {'A', 'B', 'X', 'C', 'Y', 'Z', 'L', 'R'};
+	const fixed_t fx = x << FRACBITS, fy = y << FRACBITS;
+	UINT8 *const gray = K_ArcadePadColormap(PADACT_NONE);
 	UINT8 i;
 
-	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2CONT", PU_CACHE));
-	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2PADN", PU_CACHE));
-	V_DrawScaledPatch(x, y, 0, W_CachePatchName("PR2BTS", PU_CACHE));
+	V_DrawFixedPatch(fx, fy, ARCADE_SATURNSCALE, 0, W_CachePatchName("PR2CONT", PU_CACHE), NULL);
+	V_DrawFixedPatch(fx, fy, ARCADE_SATURNSCALE, 0, W_CachePatchName("PR2PADN", PU_CACHE), gray);
+	V_DrawFixedPatch(fx, fy, ARCADE_SATURNSCALE, 0, W_CachePatchName("PR2BTS", PU_CACHE), gray);
 
 	for (i = 0; i < NUMPADBTNS; i++)
 	{
-		const arcadepadact_t act = (arcadepadact_t)acts[i];
-
-		V_DrawMappedPatch(x, y, 0,
-			W_CachePatchName(va("PR2BT%c%s", letters[i], (act != PADACT_NONE) ? "B" : ""), PU_CACHE),
-			K_ArcadePadColormap(act));
+		V_DrawFixedPatch(fx, fy, ARCADE_SATURNSCALE, 0,
+			W_CachePatchName(va("PR2BT%c", letters[i]), PU_CACHE),
+			K_ArcadePadColormap((arcadepadact_t)acts[i]));
 	}
 }
 
@@ -3453,7 +3461,7 @@ void K_ArcadeDrawLayout(UINT8 num, INT32 x, INT32 y)
 	V_DrawCenteredThinString(namex, y + 16, V_YELLOWMAP, arcade_layoutnames[layout]);
 
 	if (arcade.saturnpad)
-		K_ArcadeDrawSaturnPad(x + 2, y + 31, arcade_layoutacts[layout]);
+		K_ArcadeDrawSaturnPad(x - 14, y + 20, arcade_layoutacts[layout]); // 2 px past each side
 	else
 		K_ArcadeDrawModernPad(x + 1, y + 38, arcade_layoutacts[layout]);
 
@@ -3485,7 +3493,7 @@ void K_ArcadeCharactersDone(void)
 //
 // The controls' test (2026-12-14, for Gibax to see them): from the arcade's
 // title, its character select with P1 seated and no credit paid; P1's card
-// in each layout, with the modern pad then the Saturn pad; then the title's
+// in each layout, with the Saturn pad then the modern pad; then the title's
 // service screen. With "shots", a screenshot of each. Nothing is saved and
 // nothing is applied: the title follows. A command line can give it:
 // +arcadecontrolstest shots.
@@ -3499,7 +3507,7 @@ static INT32 arcade_ctltestdevice; // P1's device, put back after
 
 static void K_ArcadeOpenService(void);
 
-#define CTLTEST_SHOTS (2*NUMLAYOUTS) // the modern pad's, then the Saturn pad's
+#define CTLTEST_SHOTS (2*NUMLAYOUTS) // the Saturn pad's, then the modern pad's
 
 static void K_ArcadeControlsTestTick(void)
 {
@@ -3549,7 +3557,7 @@ static void K_ArcadeControlsTestTick(void)
 
 		if ((arcade_ctltest - 3) % 2 == 0)
 		{
-			arcade.saturnpad = (n >= NUMLAYOUTS);
+			arcade.saturnpad = (n < NUMLAYOUTS);
 			arcade.layoutpos[0] = (UINT8)(n % NUMLAYOUTS);
 		}
 		else if (arcade_ctltestshots)
@@ -3605,7 +3613,7 @@ static void K_ArcadeControlsTest_f(void)
 	arcade_ctltestshots = (COM_Argc() > 1 && !stricmp(COM_Argv(1), "shots"));
 	arcade_ctltest = 1;
 	arcade_ctltestnext = I_GetTime() + 2*TICRATE; // the title settled first
-	CONS_Printf("arcadecontrolstest: P1's card in the %d layouts, the modern pad then the Saturn pad, then the service screen%s\n",
+	CONS_Printf("arcadecontrolstest: P1's card in the %d layouts, the Saturn pad then the modern pad, then the service screen%s\n",
 		NUMLAYOUTS, arcade_ctltestshots ? ", a screenshot of each" : "");
 }
 

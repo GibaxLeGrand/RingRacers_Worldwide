@@ -3442,13 +3442,15 @@ static void K_ArcadeDrawSaturnPad(INT32 x, INT32 y, const UINT8 acts[NUMPADBTNS]
 
 // A player's card on the character select's first step (k_menudraw.c,
 // M_DrawCharSelectPreview): x, y its own. The layout's name, right of the
-// card's letter; the gamepad; the controls' words in their colors.
+// card's letter and under its PLAYER (lower, the song's credit crosses the
+// top cards as they come in: seen 2026-12-14, captures 0086-0091); the
+// gamepad; the controls' words in their colors.
 void K_ArcadeDrawLayout(UINT8 num, INT32 x, INT32 y)
 {
 	const UINT8 layout = K_ArcadeLayoutOf(num);
 	const INT32 namex = (num & 1) ? x + 22 : x + 43; // the letter is on the right for B and D
 
-	V_DrawCenteredThinString(namex, y + 26, V_YELLOWMAP, arcade_layoutnames[layout]);
+	V_DrawCenteredThinString(namex, y + 16, V_YELLOWMAP, arcade_layoutnames[layout]);
 
 	if (arcade.saturnpad)
 		K_ArcadeDrawSaturnPad(x + 2, y + 31, arcade_layoutacts[layout]);

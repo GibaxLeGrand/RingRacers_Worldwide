@@ -1506,31 +1506,61 @@ static boolean SV_ResendingSavegameToAnyone(void)
 	return false;
 }
 
-static void SV_SendSaveGame(INT32 node, boolean resending)
+/** Builds the game state for a node into save (WORLDWIDE.md 9.39).
+  *
+  * Stock measured the length only after P_SaveNetGame had written it, and a
+  * state bigger than NETSAVEGAMESIZE had run past the buffer by then; the
+  * block was even freed before the I_Error, and the damaged heap took the
+  * host down first, with no message -- a Lua addon holding 720 KiB in
+  * NetVars did it 4 times out of 4 when a player joined. The archive's writes
+  * now stop at the end of the buffer and only count past it
+  * (byteptr_bounded.h), so the length is the size the state needed.
+  *
+  * \return true with the state in save, for SV_SendBuiltSaveGame; false with
+  *         nothing kept -- no memory, or too big, *wanted then giving the size
+  *         it needed (0 when the memory ran out)
+  */
+static boolean SV_BuildSaveGame(savebuffer_t *save, boolean resending, size_t *wanted)
 {
-	size_t length, compressedlen;
-	savebuffer_t save = {0};
-	UINT8 *compressedsave;
-	UINT8 *buffertosend;
+	size_t length;
+
+	*wanted = 0;
 
 	// first save it in a malloced buffer
-	if (P_SaveBufferAlloc(&save, NETSAVEGAMESIZE) == false)
+	if (P_SaveBufferAlloc(save, NETSAVEGAMESIZE) == false)
 	{
 		CONS_Alert(CONS_ERROR, M_GetText("No more free memory for savegame\n"));
-		return;
+		return false;
 	}
 
 	// Leave room for the uncompressed length.
-	save.p += sizeof(UINT32);
+	save->p += sizeof(UINT32);
 
-	P_SaveNetGame(&save, resending, false);
+	P_SaveNetGame(save, resending, false);
 
-	length = save.p - save.buffer;
+	length = save->p - save->buffer;
 	if (length > NETSAVEGAMESIZE)
 	{
-		P_SaveBufferFree(&save);
-		I_Error("Savegame buffer overrun");
+		*wanted = length;
+		P_SaveBufferFree(save);
+		CONS_Alert(CONS_WARNING, "Game state too big to send: %s bytes wanted, %s bytes of room\n",
+			sizeu1(length), sizeu2(NETSAVEGAMESIZE));
+		return false;
 	}
+
+	return true;
+}
+
+/** Sends a state SV_BuildSaveGame built, and takes it over: the send queue
+  * frees what it sends (SF_Z_RAM), and the rest is freed here.
+  */
+static void SV_SendBuiltSaveGame(INT32 node, savebuffer_t *save)
+{
+	size_t length = save->p - save->buffer;
+	size_t compressedlen;
+	UINT8 *compressedsave;
+	UINT8 *buffertosend;
+	UINT8 *lengthat;
 
 	// Allocate space for compressed save: one byte fewer than for the
 	// uncompressed data to ensure that the compression is worthwhile.
@@ -1538,18 +1568,20 @@ static void SV_SendSaveGame(INT32 node, boolean resending)
 	if (!compressedsave)
 	{
 		CONS_Alert(CONS_ERROR, M_GetText("No more free memory for savegame\n"));
+		P_SaveBufferFree(save);
 		return;
 	}
 
 	// Attempt to compress it.
-	if ((compressedlen = lzf_compress(save.buffer + sizeof(UINT32), length - sizeof(UINT32), compressedsave + sizeof(UINT32), length - sizeof(UINT32) - 1)))
+	if ((compressedlen = lzf_compress(save->buffer + sizeof(UINT32), length - sizeof(UINT32), compressedsave + sizeof(UINT32), length - sizeof(UINT32) - 1)))
 	{
 		// Compressing succeeded; send compressed data
-		P_SaveBufferFree(&save);
+		P_SaveBufferFree(save);
 
 		// State that we're compressed.
 		buffertosend = compressedsave;
-		WRITEUINT32(compressedsave, length - sizeof(UINT32));
+		lengthat = compressedsave;
+		WRITEUINT32(lengthat, length - sizeof(UINT32));
 		length = compressedlen + sizeof(UINT32);
 	}
 	else
@@ -1558,8 +1590,9 @@ static void SV_SendSaveGame(INT32 node, boolean resending)
 		Z_Free(compressedsave);
 
 		// State that we're not compressed
-		buffertosend = save.buffer;
-		WRITEUINT32(save.buffer, 0);
+		buffertosend = save->buffer;
+		lengthat = save->buffer;
+		WRITEUINT32(lengthat, 0);
 	}
 
 	AddRamToSendQueue(node, buffertosend, length, SF_Z_RAM, 0);
@@ -1567,6 +1600,22 @@ static void SV_SendSaveGame(INT32 node, boolean resending)
 	// Remember when we started sending the savegame so we can handle timeouts
 	sendingsavegame[node] = true;
 	freezetimeout[node] = I_GetTime() + jointimeout + length / 1024; // 1 extra tic for each kilobyte
+}
+
+/** Builds the game state and sends it to a node.
+  *
+  * \return false if nothing was sent: no memory, or a state too big
+  */
+static boolean SV_SendSaveGame(INT32 node, boolean resending)
+{
+	savebuffer_t save = {0};
+	size_t wanted;
+
+	if (SV_BuildSaveGame(&save, resending, &wanted) == false)
+		return false;
+
+	SV_SendBuiltSaveGame(node, &save);
+	return true;
 }
 
 static void CL_DumpConsistency(const char *file_name)
@@ -1586,11 +1635,15 @@ static void CL_DumpConsistency(const char *file_name)
 
 	P_SaveNetGame(&save, false, false);
 
+	// The archive's writes stop at the end of the buffer and count past it
+	// (WORLDWIDE.md 9.39): a state too big is left out of the dump, not fatal.
 	length = save.p - save.buffer;
 	if (length > NETSAVEGAMESIZE)
 	{
 		P_SaveBufferFree(&save);
-		I_Error("Consistency dump buffer overrun");
+		CONS_Alert(CONS_WARNING, "Consistency dump skipped: the game state is %s bytes, %s bytes of room\n",
+			sizeu1(length), sizeu2(NETSAVEGAMESIZE));
+		return;
 	}
 
 	// then save it!
@@ -4803,6 +4856,8 @@ static void HandleConnect(SINT8 node)
 	{
 		int sigcheck;
 		boolean newnode = false;
+		savebuffer_t joinsave = {0}; // built before PT_SERVERCFG, sent after it
+		boolean joinsavebuilt = false;
 
 		memcpy(configs, netbuffer->u.clientcfg.player_configs, sizeof(configs));
 
@@ -4905,6 +4960,39 @@ static void HandleConnect(SINT8 node)
 
 			SV_AddNode(node);
 
+			// The game state is built here, before PT_SERVERCFG, so that one
+			// too big to send can still be refused with a reason the player
+			// sees: a client takes PT_SERVERREFUSE only while it waits for
+			// PT_SERVERCFG (CL_WAITJOINRESPONSE, the same in v0.1.2), and past
+			// it would only time out (WORLDWIDE.md 9.39).
+			//
+			// It is the state the send below would have built: nothing between
+			// here and there runs a tic, a command or a Lua hook --
+			// SV_SendServerConfig fills netbuffer and sends, G_SetGamestate only
+			// sets gamestate. SV_AddNode's node tables are not archived. And
+			// gamestate, which is, is backupstate here, as it is again at the
+			// send. VANILLAJOINNEXTROUND, if it is ever defined, changes it
+			// below for the config packet only and puts it back before the
+			// send: a build moved below that point would have to come after
+			// G_SetGamestate(backupstate).
+			if (node && nodewaiting[node])
+			{
+				size_t wanted;
+
+				if (SV_BuildSaveGame(&joinsave, false, &wanted) == false)
+				{
+					if (wanted)
+						SV_SendRefuse(node, va(M_GetText("Server game state too big to join\n(%s bytes, limit %s)"),
+							sizeu1(wanted), sizeu2(NETSAVEGAMESIZE)));
+					else
+						SV_SendRefuse(node, M_GetText("Server couldn't send info, please try again"));
+					ResetNode(node);
+					return;
+				}
+
+				joinsavebuilt = true;
+			}
+
 #ifdef VANILLAJOINNEXTROUND
 			if (cv_joinnextround.value && gameaction == ga_nothing)
 				G_SetGamestate(GS_WAITINGPLAYERS);
@@ -4912,6 +5000,8 @@ static void HandleConnect(SINT8 node)
 			if (!SV_SendServerConfig(node))
 			{
 				G_SetGamestate(backupstate);
+				if (joinsavebuilt)
+					P_SaveBufferFree(&joinsave);
 				/// \note Shouldn't SV_SendRefuse be called before ResetNode?
 				SV_SendRefuse(node, M_GetText("Server couldn't send info, please try again"));
 				ResetNode(node); // Yeah, lets try it!
@@ -4924,9 +5014,10 @@ static void HandleConnect(SINT8 node)
 		}
 		if (nodewaiting[node])
 		{
-			if (node && newnode)
+			if (node && newnode && joinsavebuilt)
 			{
-				SV_SendSaveGame(node, false); // send a complete game state
+				SV_SendBuiltSaveGame(node, &joinsave); // send a complete game state
+				joinsavebuilt = false;
 				DEBFILE("send savegame\n");
 			}
 
@@ -4942,6 +5033,11 @@ static void HandleConnect(SINT8 node)
 			joindelay += cv_joindelay.value * TICRATE;
 			player_joining = true;
 		}
+
+		// Built but not sent: not reached, the two use the same conditions --
+		// kept so that nothing can leak if one of them changes.
+		if (joinsavebuilt)
+			P_SaveBufferFree(&joinsave);
 	}
 }
 
@@ -5070,7 +5166,16 @@ static void PT_CanReceiveGamestate(SINT8 node)
 		CL_DumpConsistency(dump_name);
 	}
 
-	SV_SendSaveGame(node, true); // Resend a complete game state
+	if (SV_SendSaveGame(node, true) == false) // Resend a complete game state
+	{
+		// Nothing can repair this client: the state is too big to send, or
+		// there was no memory for it (WORLDWIDE.md 9.39). It is let go as a
+		// timeout, the way Command_Kick drops a node that is being sent the
+		// state -- a kick would only reach it after a download that is not
+		// coming -- and without the temporary ban a custom kick carries.
+		Net_ConnectionTimeout(node);
+		return;
+	}
 	resendingsavegame[node] = true;
 }
 

@@ -55,8 +55,15 @@
 
 #include <tracy/tracy/TracyC.h>
 
+// Last: every WRITE* below is bounded by g_savelimit (WORLDWIDE.md 9.39).
+// This file writes into nothing but archives.
+#define SAVE_BOUND_WRITES
+#include "byteptr_bounded.h"
+
 savedata_t savedata;
 savedata_cup_t cupsavedata;
+
+UINT8 *g_savelimit = NULL;
 
 static savebuffer_t *current_savebuffer;
 
@@ -4961,11 +4968,19 @@ size_t P_ArchiveMobjForDiagnostics(uint8_t *buffer, size_t size, const mobj_t *m
 	if (P_SaveBufferFromExisting(&save, buffer, size) == false)
 		return 0;
 
+	UINT8 *const previouslimit = g_savelimit;
+
 	current_savebuffer = &save;
+	g_savelimit = save.end;
 	SaveMobjThinker(&save, &mobj->thinker, tc_mobj);
+	g_savelimit = previouslimit;
 	current_savebuffer = previous;
 
 	used = (size_t)(save.p - save.buffer);
+
+	// Bounded writes count past the end rather than write there.
+	if (used > size)
+		return 0;
 
 	// The buffer belongs to the caller: no P_SaveBufferFree.
 	return used;
@@ -8458,9 +8473,14 @@ static inline void P_NetUnArchiveRNG(savebuffer_t *save)
 
 void P_SaveGame(savebuffer_t *save)
 {
+	UINT8 *const previouslimit = g_savelimit;
+	g_savelimit = save->end;
+
 	P_ArchiveMisc(save);
 	P_ArchivePlayer(save);
 	P_ArchiveLuabanksAndConsistency(save);
+
+	g_savelimit = previouslimit;
 }
 
 // ----------------------------------------------------------------------------
@@ -8633,6 +8653,12 @@ void P_SaveNetGame(savebuffer_t *save, dboolean resending, dboolean local)
 	current_savebuffer = save;
 	localsnapshot = local;
 
+	// Every write of this archive -- here, ACS, CV_SaveVars, the end camera,
+	// Lua -- stops at save->end and only counts past it: the caller compares
+	// save->p - save->buffer with its size (WORLDWIDE.md 9.39).
+	UINT8 *const previouslimit = g_savelimit;
+	g_savelimit = save->end;
+
 	thinker_t *th;
 	mobj_t *mobj;
 	UINT32 i = 1; // don't start from 0, it'd be confused with a blank pointer otherwise
@@ -8710,6 +8736,8 @@ void P_SaveNetGame(savebuffer_t *save, dboolean resending, dboolean local)
 	P_ArchiveLuabanksAndConsistency(save);
 	P_SaveProfileStep(save, "rng/luabanks");
 	P_SaveProfileEnd();
+
+	g_savelimit = previouslimit;
 
 	TracyCZoneEnd(__zone);
 }

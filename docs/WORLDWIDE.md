@@ -10856,3 +10856,79 @@ Options, priced, none written:
 - D: archive the whole Lua heap; 500-1500 lines, high risk.
 The measurement that decides between them: a small Lua addon of ours, with
 and without prediction.
+
+### 9.39 A game state too big for the join buffer took the host down: the archive's writes bounded (`online-fixes-2.4`)
+
+A lead from the Dreamcast port's reading: `SV_SendSaveGame` checks the
+archive against `NETSAVEGAMESIZE` (768 KiB) only after `P_SaveNetGame` has
+written it, through `byteptr.h`'s `WRITE*` macros, which never look at the
+end of the buffer. Stock code, the same in `v2.4-rc9`. No measured race comes
+near it (107 to 318 KiB, 8.60), but a Lua addon can: a `NetVars` string has
+no size limit.
+
+**Measured** (harness `wwlua`, 2026-12-14, `4ac975450`, host and client on
+one PC, local only, test homes):
+- An addon holding 560 KiB in `NetVars`: the host held; the client, which
+  predicts, stopped cleanly on `K_WriteRawSnapshot`'s guard (an archive of
+  604 114 bytes, caught in the slot's slack).
+- 720 KiB: the host went down the moment the player joined, 4 times out of 4,
+  each time differently: once silent, once `SIGSEGV` (exit code 3), twice
+  `Critical error detected c0000374` (heap corruption) under a debugger.
+  `Savegame buffer overrun` was never printed. The player never joined.
+- Not obtained: the faulting address. Both debugger captures missed, on
+  mistakes of ours (a capture armed on access violations only, then a path
+  `cdb` read with its backslashes as escapes).
+- The reading that ties the four together, not a measurement: the archive
+  writes past the 768 KiB block, then `SV_SendSaveGame` frees that block
+  *before* its `I_Error` -- and freeing an overwritten block is what wakes the
+  heap's own checks.
+
+**The fix** (`byteptr_bounded.h`): the archive's writes stop at the end of
+its buffer and only count past it.
+- `g_savelimit` is the end of the buffer while `P_SaveNetGame`, `P_SaveGame`
+  or `P_ArchiveMobjForDiagnostics` runs, NULL otherwise (no bound, as before).
+- The `WRITE*` of `p_saveg.cpp` and `lua_script.c`, which write only archives,
+  become bounded ones (`SAVE_BOUND_WRITES`, the last include). The end
+  camera's `ArchiveWrapper` and `CV_SaveVars` use the bounded macros by name:
+  the rest of `command.c` writes other buffers, and a `NetVars` hook can make
+  it do so in the middle of an archive.
+- The bound is on the address written to, not on the cursor, so a count
+  written back through a pointer taken earlier (`countat`, `count_p`) is held
+  to it too. Multi-byte writes and `WRITEMEM` are all or nothing; strings go
+  byte by byte. The value is evaluated whether or not it is written.
+- The ACS stream tested `p == end`: an archive already past the end wrote
+  straight on. It now writes below the end only, and counts past it.
+- Below the limit, the bytes are the ones `byteptr.h` writes: a standalone
+  test of every macro, both byte orders, every cut point
+  (`zzz_etc/wwbound_test`), outside the repository.
+
+**What a player sees** (a change of behaviour):
+- *Joining*: the state is now built before `PT_SERVERCFG` ("Join accepted").
+  A client takes `PT_SERVERREFUSE` only while it waits for that answer
+  (`CL_WAITJOINRESPONSE`, the same handler in `v0.1.2-alpha`); after it, it
+  would only time out. Too big: the player sees *Server refuses connection --
+  Server game state too big to join (N bytes, limit 786432)* and goes back to
+  the menu; the host prints *Game state too big to send: N bytes wanted,
+  786432 bytes of room* and stays up. The state built early is the one the
+  send would have built: nothing between the two runs a tic, a command or a
+  Lua hook, `SV_AddNode`'s tables are not archived, and `gamestate` -- which
+  is -- is the same at both points. The refusal goes out unacknowledged, as
+  every stock refusal does: if it is lost, the player times out instead.
+- *A resync* (rare under Worldwide: `rollback_correct` suppresses them): if
+  the state is too big, the node is dropped as a timeout, the way
+  `Command_Kick` drops a node being sent the state; no temporary ban, which a
+  custom kick would carry. The others see the player leave on a timeout.
+- The consistency dump (`dumpconsistency`) skips a state too big instead of
+  `I_Error`.
+- Not changed: a predicting client still stops on the rollback's own guard
+  past 512 KiB (`k_rollback.c` untouched). Its slots are bounded now as well:
+  a state past 640 KiB no longer writes into the next slot before that guard.
+  `G_SaveGame` writes the length it gets without comparing it with its buffer;
+  the single-player archive is fixed-size and cannot reach it.
+
+**To measure before it goes anywhere** -- the archive is on the rollback's
+validated path, though `k_rollback.c` is untouched: `rollback_test` before and
+after on Opulence, raw and network snapshots (more than 2% a tic in raw, and
+it is discussed again first); the 12 replays; archives identical byte for byte
+below the limit; one `wwlua` run at 720 KiB (the host must stay up and print
+the size) and one at 560 KiB (unchanged).

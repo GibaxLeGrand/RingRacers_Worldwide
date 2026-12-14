@@ -40,6 +40,7 @@
 #include "m_random.h"
 #include "p_local.h" // P_ResetPlayerCheats
 #include "k_color.h"
+#include "byteptr_bounded.h" // SAVE_WRITE* in CV_SaveVars only
 
 //========
 // protos.
@@ -1881,21 +1882,26 @@ void CV_SaveVars(UINT8 **p, boolean in_demo)
 
 	// send only changed cvars ...
 	// the client will reset all netvars to default before loading
-	WRITEUINT16(*p, 0x0000);
+	//
+	// Bounded by name (WORLDWIDE.md 9.39): inside P_SaveNetGame this writes
+	// into the archive, whose limit the SAVE_ macros hold it to -- count_p's
+	// write-back included. Not the whole file, which writes other buffers. In
+	// a demo, outside any archive, g_savelimit is NULL and nothing changes.
+	SAVE_WRITEUINT16(*p, 0x0000);
 	for (cvar = consvar_vars; cvar; cvar = cvar->next)
 		if ((cvar->flags & CV_NETVAR) && !CV_IsSetToDefault(cvar))
 		{
 			if (in_demo)
-				WRITESTRING(*p, cvar->name);
+				SAVE_WRITESTRING(*p, cvar->name);
 			else
-				WRITEUINT16(*p, cvar->netid);
+				SAVE_WRITEUINT16(*p, cvar->netid);
 
-			WRITESTRING(*p, cvar->string);
+			SAVE_WRITESTRING(*p, cvar->string);
 
-			WRITEUINT8(*p, false);
+			SAVE_WRITEUINT8(*p, false);
 			++count;
 		}
-	WRITEUINT16(count_p, count);
+	SAVE_WRITEUINT16(count_p, count);
 }
 
 static size_t CV_LoadVars(const UINT8 *bufstart,

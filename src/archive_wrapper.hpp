@@ -22,6 +22,7 @@
 #include "m_fixed.h"
 #include "p_mobj.h" // p_saveg.h
 #include "p_saveg.h"
+#include "byteptr_bounded.h"
 
 namespace srb2
 {
@@ -47,9 +48,11 @@ private:
 #define WRITE_SPEC(T, arg) \
 	template <> void ArchiveWrapperBase::write<T, T>(const T& arg)
 
+// Writes are bounded by g_savelimit (byteptr_bounded.h, WORLDWIDE.md 9.39):
+// K_SaveEndCamera writes into the game state archive through these.
 #define MACRO_PAIR(T) \
 	READ_SPEC(T, n) { n = READ ## T(p_); } \
-	WRITE_SPEC(T, n) { WRITE ## T(p_, n); }
+	WRITE_SPEC(T, n) { SAVE_WRITE ## T(p_, n); }
 
 MACRO_PAIR(UINT8)
 MACRO_PAIR(SINT8)
@@ -98,7 +101,7 @@ template <>
 void ArchiveWrapperBase::write<bool, boolean>(const boolean& n)
 {
 	SRB2_ASSERT(n == true || n == false);
-	WRITEUINT8(p_, n);
+	SAVE_WRITEUINT8(p_, n);
 }
 
 #undef MACRO_PAIR

@@ -36,12 +36,15 @@ SaveBuffer::SaveBuffer(savebuffer_t *save_) :
 
 SaveBuffer::int_type SaveBuffer::overflow(SaveBuffer::int_type ch)
 {
-	if (save->p == save->end)
+	// At or past the end, count without writing, like the archive's other
+	// writes (byteptr_bounded.h, WORLDWIDE.md 9.39). The old test was
+	// p == end: an archive that had already gone past the end before ACS
+	// wrote straight on, out of the buffer. The caller of P_SaveNetGame
+	// compares the length with its size and refuses a state that is too big.
+	if (save->p < save->end)
 	{
-		return traits_type::eof();
+		*save->p = static_cast<UINT8>(ch);
 	}
-
-	*save->p = static_cast<UINT8>(ch);
 	save->p++;
 
 	return ch;

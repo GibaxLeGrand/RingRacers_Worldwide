@@ -40,6 +40,11 @@
 #include "g_state.h"
 #include "m_argv.h"
 
+// Last: every WRITE* below is bounded by g_savelimit (WORLDWIDE.md 9.39). This
+// file writes only the archive -- a NetVars string of any size included.
+#define SAVE_BOUND_WRITES
+#include "byteptr_bounded.h"
+
 lua_State *gL = NULL;
 
 // List of internal libraries to load from SRB2

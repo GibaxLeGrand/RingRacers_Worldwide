@@ -18,6 +18,7 @@
 #include "d_netcmd.h"
 #include "doomstat.h"
 #include "g_game.h"
+#include "k_arcade.h" // K_ArcadeVoiceChoice
 #include "k_profiles.h"
 #include "k_rollback.h" // K_WorldwideServer
 #include "i_system.h"
@@ -340,7 +341,9 @@ static const char *K_DubNameOf(const player_t *player, const skin_t *skin, char 
 
 		if (pr != NULL)
 		{
-			if (K_PilotChoiceOf(pr->profilename, skin->name, buf, buflen))
+			// Not in the arcade mode when its players do not choose: the
+			// default voice for everyone (k_arcade.c).
+			if (K_ArcadeVoiceChoice() && K_PilotChoiceOf(pr->profilename, skin->name, buf, buflen))
 				return buf;
 		}
 		else if (netgame)

@@ -72,6 +72,12 @@ boolean K_ArcadeRevealShown(void);
     mode off): room under it for PRESS START and the credits. */
 INT32 K_ArcadeTitleLogoLift(void);
 
+/** Whether the players choose their character's voice (dub) on the
+    character select: always outside the arcade mode; in it, as its
+    voice_choice says. Without it, every pilot speaks with the default voice
+    (voicelanguage). */
+boolean K_ArcadeVoiceChoice(void);
+
 /** The operator's code, typed as a password (lowercase): turns the mode on.
     True when it was the code. */
 boolean K_ArcadeTryCode(const char *password);

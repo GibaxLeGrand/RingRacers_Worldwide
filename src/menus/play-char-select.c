@@ -790,6 +790,11 @@ static boolean M_HandleBeginningDubs(setup_player_t *p)
 	if (p->skin < 0 || K_DubCount(skins[p->skin]) == 0)
 		return false;
 
+	// WORLDWIDE: the arcade's voice_choice = default: no choice, the default
+	// voice for everyone (k_arcade.c).
+	if (!K_ArcadeVoiceChoice())
+		return false;
+
 	p->mdepth = CSSTEP_DUBS;
 	p->dubn = (UINT8)K_DubChosenBy(M_DubProfile(p), skins[p->skin]);
 	p->dubn_slide.dist = 0;

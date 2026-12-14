@@ -33,6 +33,7 @@
 #include "k_hud.h" // K_DrawMapThumbnail
 #include "k_menu.h"
 #include "k_profiles.h"
+#include "k_dubs.h" // cv_voicelanguage, dublanguage_cons_t
 #include "keys.h"
 #include "m_argv.h"
 #include "m_cond.h"
@@ -107,6 +108,13 @@ static const char arcade_default_ini[] =
 	"match_players = 8\n"
 	"match_bots_together = yes\n"
 	"\n"
+	"# The voices (dubs): whether each player chooses their character's voice\n"
+	"# on the character select (yes), or everyone speaks with the default one\n"
+	"# (default); and that default voice: Default (the game's own) or a dub's\n"
+	"# name, as the dub list gives it.\n"
+	"voice_choice = yes\n"
+	"default_voice = Default\n"
+	"\n"
 	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
 	"# race, the cabinet that hosts it decides.\n"
 	"timer_checkpoint = 30\n"
@@ -173,6 +181,8 @@ typedef enum
 	SERVICE_BOTS,
 	SERVICE_PLAYERS,
 	SERVICE_BOTSTOGETHER,
+	SERVICE_VOICECHOICE,
+	SERVICE_VOICE,
 	SERVICE_NORMAL,
 	SERVICE_QUIT,
 	SERVICE_RETURN,
@@ -205,6 +215,8 @@ static struct
 	UINT8 botlevel;        // Match Race bots: 0 none, else their level (1 to MAXBOTDIFFICULTY)
 	UINT8 players;         // how many race in all: the bots fill the places the people leave
 	boolean botstogether;  // and with several people too
+	boolean voicechoice;   // the players choose their voice (dub), or all have the default
+	char voice[32];        // the default voice: "" keeps the game's (voicelanguage)
 	UINT8 timercheckpoint; // the race timer's seconds for a checkpoint
 	arcadekeys_t start, coin, test;
 	char code[ARCADE_MAXCODE+1];
@@ -598,6 +610,18 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: match_bots_together is yes or no, not \"%s\"\n", value);
 	}
+	else if (!strcmp(k, "voice_choice"))
+	{
+		K_ArcadeLower(value);
+		if (!strcmp(value, "yes"))
+			arcade.voicechoice = true;
+		else if (!strcmp(value, "default"))
+			arcade.voicechoice = false;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: voice_choice is yes or default, not \"%s\"\n", value);
+	}
+	else if (!strcmp(k, "default_voice"))
+		strlcpy(arcade.voice, value, sizeof arcade.voice);
 	else if (!strcmp(k, "start_keys"))
 		K_ArcadeParseKeys(k, value, &arcade.start);
 	else if (!strcmp(k, "coin_keys"))
@@ -1767,12 +1791,31 @@ static void K_ArcadeNoAntigrief(void)
 	CONS_Printf("arcade: antigrief off, the timer ends an idle run\n");
 }
 
+// The cabinet's default voice (Gibax, 2026-12-14: "permettre de définir le
+// default dub du jeu"): the game's voicelanguage, which every pilot speaks
+// with when the players do not choose (voice_choice = default), and bots and
+// menus always. Never saved: the arcade writes no config.
+static void K_ArcadeDefaultVoice(void)
+{
+	if (arcade.voice[0] == '\0' || !stricmp(cv_voicelanguage.string, arcade.voice))
+		return;
+
+	CV_StealthSet(&cv_voicelanguage, arcade.voice);
+	CONS_Printf("arcade: the default voice is %s\n", cv_voicelanguage.string);
+}
+
+boolean K_ArcadeVoiceChoice(void)
+{
+	return (!arcade.active || arcade.voicechoice);
+}
+
 static void K_ArcadeTurnOn(void)
 {
 	arcade.active = true;
 	K_ArcadeStockNetcode();
 	K_ArcadeShareTimer();
 	K_ArcadeNoAntigrief();
+	K_ArcadeDefaultVoice();
 	K_ArcadeToTitle();
 	K_ArcadeWriteDefaultIni();
 	K_ArcadeApplyUnlocks();
@@ -1875,6 +1918,8 @@ void K_ArcadeInit(void)
 	arcade.botlevel = 0;
 	arcade.players = 8;
 	arcade.botstogether = true;
+	arcade.voicechoice = true;
+	arcade.voice[0] = '\0';
 	arcade.timercheckpoint = 30;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
@@ -3869,6 +3914,31 @@ static void K_ArcadeServiceChoose(void)
 			K_ArcadeSetIniValue("match_bots_together", arcade.botstogether ? "yes" : "no");
 			break;
 
+		case SERVICE_VOICECHOICE:
+			arcade.voicechoice = !arcade.voicechoice;
+			K_ArcadeSetIniValue("voice_choice", arcade.voicechoice ? "yes" : "default");
+			break;
+
+		case SERVICE_VOICE:
+		{
+			// Default, then each dub loaded, then Default again.
+			INT32 i = 0;
+
+			while (dublanguage_cons_t[i].strvalue != NULL
+				&& stricmp(dublanguage_cons_t[i].strvalue, cv_voicelanguage.string))
+				i++;
+
+			if (dublanguage_cons_t[i].strvalue == NULL || dublanguage_cons_t[i + 1].strvalue == NULL)
+				i = 0;
+			else
+				i++;
+
+			strlcpy(arcade.voice, dublanguage_cons_t[i].strvalue, sizeof arcade.voice);
+			CV_StealthSet(&cv_voicelanguage, arcade.voice);
+			K_ArcadeSetIniValue("default_voice", arcade.voice);
+			break;
+		}
+
 		case SERVICE_NORMAL:
 			K_ArcadeToNormalGame();
 			return;
@@ -4155,10 +4225,13 @@ static void K_ArcadeDrawPressStart(void)
 	}
 }
 
+static void K_ArcadeUpper(char *out, size_t size, const char *in);
+
 static void K_ArcadeDrawService(void)
 {
-	const INT32 boxw = 220, boxh = 156;
-	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = 22;
+	// The items' lines, the title above and the help below them.
+	const INT32 boxw = 220, boxh = 26 + NUMSERVICEITEMS*12 + 22;
+	const INT32 x = (BASEVIDWIDTH - boxw)/2, y = max(0, (BASEVIDHEIGHT - boxh)/2);
 	UINT8 i;
 
 	V_DrawFill(x, y, boxw, boxh, 159);
@@ -4199,6 +4272,18 @@ static void K_ArcadeDrawService(void)
 				label = "BOTS WITH 2+ PLAYERS";
 				value = arcade.botstogether ? "YES" : "NO";
 				break;
+			case SERVICE_VOICECHOICE:
+				label = "PLAYERS CHOOSE VOICE";
+				value = arcade.voicechoice ? "YES" : "DEFAULT";
+				break;
+			case SERVICE_VOICE:
+			{
+				static char name[32];
+				K_ArcadeUpper(name, sizeof name, cv_voicelanguage.string);
+				label = "DEFAULT VOICE";
+				value = name;
+				break;
+			}
 			case SERVICE_NORMAL:
 				label = "NORMAL GAME";
 				break;

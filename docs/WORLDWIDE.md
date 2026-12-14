@@ -10753,3 +10753,106 @@ checks that each side loaded the dubs it was given.*
   functions take the path they took before (`dubwads` 0; the harness's
   "neither" case reads identically), and the measuring machine was shared
   with another session's timed runs that night.*
+
+### 9.38 A player's review of `v0.1.2-alpha`: two client crashes found and fixed, a test artefact, Lua (`online-fixes-2.4`)
+
+On 2026-12-13 a player reviewed `v0.1.2-alpha` online: resyncs, a crash at
+the end of a race, and "this is WITHOUT consideration of lua". Read as a bug
+report. Everything below was measured on the measuring machine (two
+instances, `harnais/playtest.sh`, scenario named) unless it says "read". The
+two fixes are on `online-fixes-2.4` (`4ac975450`, pushed), not yet in
+`alpha-2.4` nor in a release: `v0.1.3` is to carry them, `WORLDWIDE_PROTOCOL`
+staying 2. (9.36 and 9.37 are on `alpha-2.4`.)
+
+**1. Waypoint index 0 lost by a restore (`cb3afe995`).** `P_RelinkPointers`
+relinked `currentwaypoint`, `nextwaypoint` and `respawn.wp` only `if` the
+archived value was non-zero -- but that value is the waypoint's heap index,
+and index 0 is a real waypoint (on Skyscraper Leaps, the finish line). After
+every restore it came back NULL, and as `0xFFFFFFFF` at the next save. The
+game showed it itself: `rollback_rawsnap 2` and the soak flagged those fields,
+`00 00 00 00` against `ff ff ff ff`, decoded by hand from the player records.
+With the lightsnake aiming at heap[0], `K_MovePlayerToRespawnPoint` then read
+`numnextwaypoints` through NULL. Fix: relink without the test (`0xFFFFFFFF`
+gives NULL), and a NULL check in the lightsnake loop, the one call that had
+none. Save format unchanged.
+- `wwzero3` (`respawnat 17` under the soak), before (`7e121577d`): SIGSEGV a
+  few tics later, `K_MovePlayerToRespawnPoint` <- `K_RespawnChecker` <-
+  `P_PlayerThink` <- ... <- `K_RunSpeculatedTic` <- `TryRunTics`.
+- After (`cb3afe995`): no crash, the soak 4733 checks and 0 failures, no
+  `VERIFY` on the three fields.
+
+**2. A tic predicted before `P_PostLoadLevel` (`4ac975450`, "the turbine").**
+After a map change the players get their bodies in `P_PostLoadLevel`, which
+also adds the bots, starts the timer and begins the replay. Only the real loop
+calls it, at the first tic it may run; until then `levelloading` is true. On
+the tic of the load the loop advanced `gametic` without running that tic, and
+`K_RollbackSpeculate` then predicted one on the half-installed level: every
+thinker ran with `players[].mo` NULL. Most of them test it;
+`Obj_WPZTurbineThinker` (`wpzturbine.c:154`) does not, and the client crashed
+on Blizzard Peaks' first tic. All 27 map loads in ten client logs had a
+predicted tic before the replay's `[B]` line (`G_BeginRecording`). Fix:
+`&& levelloading == false` before `K_RollbackSpeculate()` in `TryRunTics`.
+- `wwturbine`, before (`cb3afe995`): the client crashed on the first predicted
+  tic of Blizzard Peaks, 2 runs out of 2 (the second at gametic 5018).
+- After (`4ac975450`): no crash; Blizzard Peaks played from tic 4922 to 11709,
+  then Obsidian Oasis loaded; 0 `[N]` lines, and `[R]` then `[B]` on the next
+  tic at all four loads.
+- Control, `wwzero2` on the same exe: the soak 2820 checks and 0 failures;
+  4355 restores verified, 16 differing from the archive (the known bot noise,
+  `0x00` -> `0x20`), 0 reference counts rebuilt differently; no crash.
+
+This is the likeliest "crash at the end of a race": it fires as the next map
+loads. Not proven on the player's machine.
+
+**3. A desync that was the test: `numlaps` lost by a restore (not fixed).**
+The harness set `numlaps 1`, an online cheat. A client's restore runs
+`CV_LoadVars`, which resets every netvar to its default (stealthily) and
+then reads the archived values in order -- `numlaps` before `cheats` -- so
+`Setvalue` refuses it ("This cannot be used without cheats enabled.") and the
+client races the map's laps while the server races one. Proven with
+`rollback_rawsnap 2` at tic 1402: the netvars go from 4 to 3, 5 bytes
+shorter. The Skyscraper desyncs of `wwturbine` and `wwrawsky` are this and
+nothing else. A real race sets no cheat, but no desync may be hunted with an
+online cheat set. The bug itself (a restore loses the online cheats) is
+small: skip the refusal while a gamestate loads, or read `cheats` first. Not
+written.
+
+**4. Still open: one desync from a real race between two machines.** Gibax
+on the Steam Machine (`v0.1.2-alpha`), the host on the PC (`7e121577d`),
+2026-12-13: a consistency mismatch at tic 4180, during the first wave of
+finish-line crossings, with no `numlaps` set. The harness did not recreate it
+(`wwligne`). Next: `wwdeuxraw`, the same race with `rollback_rawsnap 2` on the
+PC's client.
+
+Also read, with no new candidate found:
+- The 36 added lines that read a player's body all test it first, or sit
+  where the stock game already reads the same body untested.
+- A predicted tic cannot end a level or change the map: `XD_EXITLEVEL` and
+  `XD_MAP` run in the real loop only, `K_SaveGameState` refuses outside
+  `GS_LEVEL`, and `K_LoadGameState` refuses a slot from another tic or map.
+- One path leaves the saved world: when a human joins a full game, a bot is
+  removed inside a tic (`CL_RemovePlayer` from `K_CheckSpectateStatus`). It
+  depends on no input, so the real loop does the same; every harness join
+  takes it (host and 7 bots, the client enters as player 8).
+
+**5. Lua (read).** A snapshot carries the network part of Lua
+(`LUA_Archive`): custom fields of players and objects, `NetVars`, the tables
+they reach -- not script locals, upvalues or globals outside `NetVars`. Every
+hook runs in every predicted and replayed tic. The base game's 140 Lua files
+keep all their state on objects (their `ThinkFrame` hooks are commented out,
+no `PlayerThink` or `PlayerQuit`): that is why the measured races saw nothing.
+Their side effects: debug `print`s twice in a client's log, and Flying
+Battery's pole typing `cam_still` in the toucher's console. Addons are the
+risk: a counter in a script local advances in the predicted tic and again in
+the replayed one. Today Worldwide does nothing when a Lua addon is loaded.
+Options, priced, none written:
+- A: the client turns its own prediction off (`rollback_twoclock 0`) when a
+  Lua addon is loaded; ~20-30 lines, low risk; the stock input delay on such
+  servers. Gibax: not now (2026-12-14).
+- B: clear Lua fields before a restore, hold `print`, `COM_Buf*` and file
+  writes in predicted tics, count unarchivable values; ~95 lines; does not
+  fix script locals.
+- C: skip addon hooks in predicted tics; 30-60 lines, medium risk.
+- D: archive the whole Lua heap; 500-1500 lines, high risk.
+The measurement that decides between them: a small Lua addon of ours, with
+and without prediction.

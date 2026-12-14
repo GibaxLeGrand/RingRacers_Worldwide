@@ -4409,28 +4409,32 @@ static void K_ArcadeDrawFaces(INT32 x, INT32 y, tic_t e, fixed_t grow)
 	}
 }
 
-// The prize in the capsule: hidden (a silhouette, the static) before the
-// explosion, itself after, grown from half its size.
+// The prize in the capsule: the static before the explosion, itself after,
+// grown from half its size.
 static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e, tic_t pop, INT32 step)
 {
-	const boolean hidden = (e < pop);
-	const fixed_t grow = hidden ? FRACUNIT
-		: min(FRACUNIT, FRACUNIT/2 + (fixed_t)(e - pop) * (FRACUNIT/12));
-	UINT8 *const black = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_MENUCACHE);
+	const fixed_t grow = min(FRACUNIT, FRACUNIT/2 + (fixed_t)(e - pop) * (FRACUNIT/12));
+
+	// Nothing to recognize before the explosion: the same static in the
+	// capsule, whatever the prize (Gibax, 2026-12-14: "mets l'écran brouillé
+	// sur tous les trucs à unlock" -- the follower and Shadow's silhouette
+	// gave themselves away). A follower's roulette changes it at each of its
+	// steps, slower and slower, in time with their ticks.
+	if (e < pop)
+	{
+		const UINT32 frame = (r->kind == REVEAL_FOLLOWER) ? (UINT32)max(0, step) : (UINT32)(e / 2);
+
+		K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
+			W_CachePatchName(va("ICONST0%u", (unsigned)(1 + frame % 4)), PU_CACHE), NULL);
+		return;
+	}
 
 	switch (r->kind)
 	{
 		case REVEAL_FOLLOWER:
-		{
-			INT32 f = M_UnlockableFollowerNum(&unlockables[r->prize]);
-
-			// The roulette: others go by, slower and slower, until its own.
-			if (hidden && step < ARCADE_REVEAL_STEPS - 1 && numfollowers > 1)
-				f = (f + 1 + (step * 7) % (numfollowers - 1)) % numfollowers;
-
-			K_ArcadeDrawFollower(x, y + 24, FixedMul(2*FRACUNIT, grow), f, e, 0, NULL);
+			K_ArcadeDrawFollower(x, y + 24, FixedMul(2*FRACUNIT, grow),
+				M_UnlockableFollowerNum(&unlockables[r->prize]), e, 0, NULL);
 			break;
-		}
 
 		case REVEAL_LEVEL:
 		{
@@ -4438,10 +4442,7 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 
 			if (r->all || r->prize < 0)
 			{
-				if (hidden)
-					K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
-						W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
-				else if (r->all)
+				if (r->all)
 					K_ArcadeDrawFaces(x, y, e, grow);
 				else if (color > SKINCOLOR_NONE)
 					K_ArcadeDrawSwatch(x - 32, y - 16, 64, 32, color, false);
@@ -4449,13 +4450,13 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 			else if (unlockables[r->prize].type == SECRET_SKIN)
 			{
 				const INT32 s = M_UnlockableSkinNum(&unlockables[r->prize]);
-				UINT8 *colormap = black;
+				UINT8 *colormap = NULL;
 
-				if (!hidden && s >= 0 && s < numskins)
+				if (s >= 0 && s < numskins)
 					colormap = R_GetTranslationColormap(s,
 						(color > SKINCOLOR_NONE) ? color : skins[s]->prefcolor, GTC_MENUCACHE);
 
-				K_ArcadeDrawSkin(x, y + 32, FixedMul(3*FRACUNIT/2, grow), s, hidden ? 0 : e / 4, 0, colormap);
+				K_ArcadeDrawSkin(x, y + 32, FixedMul(3*FRACUNIT/2, grow), s, e / 4, 0, colormap);
 			}
 			else if (unlockables[r->prize].type == SECRET_CUP)
 			{
@@ -4464,26 +4465,22 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 				if (cup != NULL)
 				{
 					K_ArcadeDrawCentered(x, y, FixedMul(2*FRACUNIT, grow), 0,
-						W_CachePatchName(cup->icon, PU_CACHE), hidden ? black : NULL);
+						W_CachePatchName(cup->icon, PU_CACHE), NULL);
 					K_ArcadeDrawCentered(x, y, FixedMul(2*FRACUNIT, grow), 0,
-						W_CachePatchName("CUPBOX", PU_CACHE), hidden ? black : NULL);
+						W_CachePatchName("CUPBOX", PU_CACHE), NULL);
 				}
 			}
 			break;
 		}
 
 		case REVEAL_PLACE:
-			if (hidden)
-				K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
-					W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
-			else
-			{
-				// The map's picture, as the menus draw it (320 by 200).
-				const fixed_t w = FixedMul(112*FRACUNIT, grow);
-				K_DrawMapThumbnail((x<<FRACBITS) - w/2, (y<<FRACBITS) - (w * 200 / 320) / 2, w, 0,
-					M_UnlockableMapNum(&unlockables[r->prize]), NULL);
-			}
+		{
+			// The map's picture, as the menus draw it (320 by 200).
+			const fixed_t w = FixedMul(112*FRACUNIT, grow);
+			K_DrawMapThumbnail((x<<FRACBITS) - w/2, (y<<FRACBITS) - (w * 200 / 320) / 2, w, 0,
+				M_UnlockableMapNum(&unlockables[r->prize]), NULL);
 			break;
+		}
 	}
 }
 
@@ -4659,9 +4656,8 @@ static void K_ArcadeDrawReveal(void)
 	}
 	V_DrawCenteredMenuString(cx, 18, V_YELLOWMAP, title);
 
-	// The capsule's glass, until it breaks, then the prize in it. (The
-	// prize under the glass came out washed out in the first screenshots,
-	// 2026-12-14: Shadow's silhouette could not be seen.)
+	// The capsule's glass, until it breaks, then the prize in it, over the
+	// glass: under it, it came out washed out in the first screenshots.
 	if (e < pop)
 		V_DrawFixedPatch((cx + sx)<<FRACBITS, (cy + 52)<<FRACBITS, FRACUNIT, V_ADD,
 			W_CachePatchName("ICAPA0", PU_CACHE), NULL);

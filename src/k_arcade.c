@@ -30,6 +30,7 @@
 #include "k_bot.h" // MAXBOTDIFFICULTY
 #include "k_follower.h"
 #include "k_grandprix.h" // grandprixinfo
+#include "k_hud.h" // K_DrawMapThumbnail
 #include "k_menu.h"
 #include "k_profiles.h"
 #include "keys.h"
@@ -4353,6 +4354,28 @@ static void K_ArcadeUpper(char *out, size_t size, const char *in)
 	out[i] = '\0';
 }
 
+// The last level's everything: the characters' faces, five at a time,
+// going by.
+static void K_ArcadeDrawFaces(INT32 x, INT32 y, tic_t e, fixed_t grow)
+{
+	INT32 i;
+
+	if (numskins <= 0)
+		return;
+
+	for (i = 0; i < 5; i++)
+	{
+		const INT32 s = (INT32)((e / 6 + (tic_t)i * 7) % (tic_t)numskins);
+		patch_t *face = faceprefix[s][FACE_WANTED];
+
+		if (face == NULL)
+			continue;
+
+		K_ArcadeDrawCentered(x + (i - 2) * 38, y, grow, 0, face,
+			R_GetTranslationColormap(s, skins[s]->prefcolor, GTC_MENUCACHE));
+	}
+}
+
 // The prize in the capsule: hidden (a silhouette, the static) before the
 // explosion, itself after, grown from half its size.
 static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e, tic_t pop, INT32 step)
@@ -4382,9 +4405,11 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 
 			if (r->all || r->prize < 0)
 			{
-				if (r->all || hidden)
-					K_ArcadeDrawCentered(x, y, FixedMul(3*FRACUNIT, grow), 0,
+				if (hidden)
+					K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
 						W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
+				else if (r->all)
+					K_ArcadeDrawFaces(x, y, e, grow);
 				else if (color > SKINCOLOR_NONE)
 					K_ArcadeDrawSwatch(x - 32, y - 16, 64, 32, color, false);
 			}
@@ -4418,6 +4443,13 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 			if (hidden)
 				K_ArcadeDrawCentered(x, y, 3*FRACUNIT, 0,
 					W_CachePatchName(va("ICONST0%u", (unsigned)(1 + (e / 2) % 4)), PU_CACHE), NULL);
+			else
+			{
+				// The map's picture, as the menus draw it (320 by 200).
+				const fixed_t w = FixedMul(112*FRACUNIT, grow);
+				K_DrawMapThumbnail((x<<FRACBITS) - w/2, (y<<FRACBITS) - (w * 200 / 320) / 2, w, 0,
+					M_UnlockableMapNum(&unlockables[r->prize]), NULL);
+			}
 			break;
 	}
 }
@@ -4561,7 +4593,7 @@ static void K_ArcadeDrawReveal(void)
 		S_StartSound(NULL, (r->kind == REVEAL_FOLLOWER && r->tenths > 0) ? sfx_chchng : sfx_s3k68);
 	}
 
-	V_DrawFadeScreen(31, 8);
+	V_DrawFadeScreen(31, 9); // 90% (8 let the title's art and words through)
 
 	switch (r->kind)
 	{
@@ -4577,11 +4609,13 @@ static void K_ArcadeDrawReveal(void)
 	}
 	V_DrawCenteredMenuString(cx, 18, V_YELLOWMAP, title);
 
-	// The prize, then the capsule's glass over it, until it breaks.
-	K_ArcadeDrawPrize(r, cx + sx, cy, e, pop, step);
+	// The capsule's glass, until it breaks, then the prize in it. (The
+	// prize under the glass came out washed out in the first screenshots,
+	// 2026-12-14: Shadow's silhouette could not be seen.)
 	if (e < pop)
 		V_DrawFixedPatch((cx + sx)<<FRACBITS, (cy + 52)<<FRACBITS, FRACUNIT, V_ADD,
 			W_CachePatchName("ICAPA0", PU_CACHE), NULL);
+	K_ArcadeDrawPrize(r, cx + sx, cy, e, pop, step);
 
 	// The explosion: a big one where the capsule was, small ones around it.
 	if (e >= pop)
@@ -4603,7 +4637,7 @@ static void K_ArcadeDrawReveal(void)
 		}
 
 		if (b >= 6)
-			K_ArcadeDrawRevealTexts(r, 160);
+			K_ArcadeDrawRevealTexts(r, 146);
 	}
 
 	// More to come.
@@ -4659,8 +4693,8 @@ static void K_ArcadeDrawScreens(void)
 
 	if (title && arcade.phase == ARCADE_SERVICE)
 		K_ArcadeDrawService();
-	else
-		K_ArcadeDrawPressStart();
+	else if (arcade_numreveals == 0 || !K_ArcadeRevealPlace())
+		K_ArcadeDrawPressStart(); // not under a reveal's texts
 
 	K_ArcadeDrawCredits();
 }

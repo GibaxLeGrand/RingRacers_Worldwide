@@ -1748,15 +1748,33 @@ void D_SRB2Main(void)
 		std::error_code ec;
 		std::vector<std::string> packs;
 
+		auto finddubs = [&](const char *dir)
+		{
+			for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
+			{
+				std::string ext = entry.path().extension().string();
+				std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)tolower(c); });
+				if (entry.is_regular_file(ec) && (ext == ".pk3" || ext == ".wad"))
+					packs.push_back(entry.path().string());
+			}
+		};
+
 		snprintf(dubsdir, sizeof dubsdir, "%s%s%s", srb2home, PATHSEP, "dubs");
 		I_mkdir(dubsdir, 0755);
+		finddubs(dubsdir);
 
-		for (const auto &entry : std::filesystem::directory_iterator(dubsdir, ec))
+		// WORLDWIDE: an arcade cabinet's home (-home arcadehome) starts with an
+		// empty dubs folder, and the dubs live in the game's own: with none in
+		// the home, the arcade takes the game's (k_arcade.c). Only with -arcade,
+		// so the game itself loads what it always did.
+		if (packs.empty() && M_CheckParm("-arcade"))
 		{
-			std::string ext = entry.path().extension().string();
-			std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)tolower(c); });
-			if (entry.is_regular_file(ec) && (ext == ".pk3" || ext == ".wad"))
-				packs.push_back(entry.path().string());
+			char gamedubs[256];
+
+			snprintf(gamedubs, sizeof gamedubs, "%s%s%s", srb2path, PATHSEP, "dubs");
+			finddubs(gamedubs);
+			if (!packs.empty())
+				CONS_Printf("dubs: none in %s, the arcade takes the game's in %s\n", dubsdir, gamedubs);
 		}
 		std::sort(packs.begin(), packs.end());
 

@@ -40,7 +40,7 @@
 #include "m_misc.h" // M_SaveConfig
 #include "m_random.h"
 #include "music.h"
-#include "p_local.h" // P_DoTimeOver
+#include "p_local.h" // P_DoTimeOver, cv_tilting
 #include "r_draw.h" // R_GetTranslationColormap
 #include "r_skins.h"
 #include "r_state.h" // sprites
@@ -115,6 +115,10 @@ static const char arcade_default_ini[] =
 	"voice_choice = yes\n"
 	"default_voice = Default\n"
 	"\n"
+	"# The screen tilting with the slopes and turns (the game's Screen Tilting):\n"
+	"# yes or no.\n"
+	"screen_tilt = no\n"
+	"\n"
 	"# The race timer: the seconds each checkpoint gives, 1 to 99. In a LAN\n"
 	"# race, the cabinet that hosts it decides.\n"
 	"timer_checkpoint = 30\n"
@@ -183,6 +187,7 @@ typedef enum
 	SERVICE_BOTSTOGETHER,
 	SERVICE_VOICECHOICE,
 	SERVICE_VOICE,
+	SERVICE_TILT,
 	SERVICE_NORMAL,
 	SERVICE_QUIT,
 	SERVICE_RETURN,
@@ -217,6 +222,7 @@ static struct
 	boolean botstogether;  // and with several people too
 	boolean voicechoice;   // the players choose their voice (dub), or all have the default
 	char voice[32];        // the default voice: "" keeps the game's (voicelanguage)
+	boolean screentilt;    // the game's Screen Tilting
 	UINT8 timercheckpoint; // the race timer's seconds for a checkpoint
 	arcadekeys_t start, coin, test;
 	char code[ARCADE_MAXCODE+1];
@@ -619,6 +625,16 @@ static void K_ArcadeApplyIni(const char *k, char *value)
 			arcade.voicechoice = false;
 		else
 			CONS_Alert(CONS_WARNING, "arcade.ini: voice_choice is yes or default, not \"%s\"\n", value);
+	}
+	else if (!strcmp(k, "screen_tilt"))
+	{
+		K_ArcadeLower(value);
+		if (!strcmp(value, "yes"))
+			arcade.screentilt = true;
+		else if (!strcmp(value, "no"))
+			arcade.screentilt = false;
+		else
+			CONS_Alert(CONS_WARNING, "arcade.ini: screen_tilt is yes or no, not \"%s\"\n", value);
 	}
 	else if (!strcmp(k, "default_voice"))
 		strlcpy(arcade.voice, value, sizeof arcade.voice);
@@ -1804,6 +1820,18 @@ static void K_ArcadeDefaultVoice(void)
 	CONS_Printf("arcade: the default voice is %s\n", cv_voicelanguage.string);
 }
 
+// No screen tilting by default (Gibax, 2026-12-14: "par défaut en arcade
+// mode, pas de tilting screen"), screen_tilt in arcade.ini. Never saved:
+// the arcade writes no config.
+static void K_ArcadeScreenTilt(void)
+{
+	if (!!cv_tilting.value == arcade.screentilt)
+		return;
+
+	CV_StealthSet(&cv_tilting, arcade.screentilt ? "On" : "Off");
+	CONS_Printf("arcade: screen tilting %s\n", arcade.screentilt ? "on" : "off");
+}
+
 boolean K_ArcadeVoiceChoice(void)
 {
 	return (!arcade.active || arcade.voicechoice);
@@ -1816,6 +1844,7 @@ static void K_ArcadeTurnOn(void)
 	K_ArcadeShareTimer();
 	K_ArcadeNoAntigrief();
 	K_ArcadeDefaultVoice();
+	K_ArcadeScreenTilt();
 	K_ArcadeToTitle();
 	K_ArcadeWriteDefaultIni();
 	K_ArcadeApplyUnlocks();
@@ -1920,6 +1949,7 @@ void K_ArcadeInit(void)
 	arcade.botstogether = true;
 	arcade.voicechoice = true;
 	arcade.voice[0] = '\0';
+	arcade.screentilt = false;
 	arcade.timercheckpoint = 30;
 	K_ArcadeParseKeys("start_keys", ARCADE_DEFAULT_START, &arcade.start);
 	K_ArcadeParseKeys("coin_keys", ARCADE_DEFAULT_COIN, &arcade.coin);
@@ -3939,6 +3969,12 @@ static void K_ArcadeServiceChoose(void)
 			break;
 		}
 
+		case SERVICE_TILT:
+			arcade.screentilt = !arcade.screentilt;
+			K_ArcadeScreenTilt();
+			K_ArcadeSetIniValue("screen_tilt", arcade.screentilt ? "yes" : "no");
+			break;
+
 		case SERVICE_NORMAL:
 			K_ArcadeToNormalGame();
 			return;
@@ -4284,6 +4320,10 @@ static void K_ArcadeDrawService(void)
 				value = name;
 				break;
 			}
+			case SERVICE_TILT:
+				label = "SCREEN TILT";
+				value = arcade.screentilt ? "ON" : "OFF";
+				break;
 			case SERVICE_NORMAL:
 				label = "NORMAL GAME";
 				break;

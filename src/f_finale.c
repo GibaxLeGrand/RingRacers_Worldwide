@@ -157,7 +157,10 @@ static int32_t ww_skyyspeed = 0;
 
 static dboolean F_WorldwideTitleShown(void)
 {
-	return ((kts_wwback != NULL || kts_wwfront != NULL) && finalecount >= WWFLASHTIC);
+	// Not in the arcade mode: its title is the game's own (Gibax, 2026-12-14:
+	// "on met pas Worldwide en mode arcade, on garde le titre vanilla").
+	return ((kts_wwback != NULL || kts_wwfront != NULL) && finalecount >= WWFLASHTIC
+		&& !K_ArcadeActive());
 }
 
 static void F_ReadWorldwideTitleSettings(void)
@@ -1953,8 +1956,10 @@ void F_VersionDrawer(void)
 		}
 
 #else // Regular build
-		// WORLDWIDE: the fork's version, the game's above it (doomdef.h).
-		addtext(trans, "Worldwide " WORLDWIDE_VERSIONSTRING);
+		// WORLDWIDE: the fork's version, the game's above it (doomdef.h); the
+		// game's alone in the arcade mode, its title the stock one.
+		if (!K_ArcadeActive())
+			addtext(trans, "Worldwide " WORLDWIDE_VERSIONSTRING);
 		addtext(trans, va("Ring Racers %s", VERSIONSTRING));
 #endif
 

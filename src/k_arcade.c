@@ -924,12 +924,24 @@ void K_ArcadeSkinsLoaded(void)
 // rest", whatever the machine does not own yet. The spec's State 2 names a
 // "Cuckloid", which the game does not have (its Cluckoid is listed too), so
 // State 2 holds 15 prizes for 16 levels and State 6 the game's 11 others.
+//
+// After the game's own, each State's list ends with characters of the
+// RingRacersExtend pack (Gibax, 2026-12-14: "tu les places ou tu veux dans
+// les states"); Super Sonic is left to State 6. Without the pack they are
+// not loaded and nothing draws them. With it, a State holds more prizes
+// than levels: what a State does not draw goes to State 6's draws ("the
+// rest"), then to level 83.
 static const char *const arcade_poolskins[NUMARCADESTATES] = {
-	"ray, espio, charmy, redz, heavy, bomb, flicky, bark, bean, honey",
-	"shadow, blaze, silver, battlekukku, caterkiller, cluckoid, rouge, cream, chao, big",
-	"arle, ecco, aiai, jackfrost, headdy, zipp, tailsdoll, metalknuckles, vectorman, sakura, nights",
-	"chuchu, jet, whisper, surge, tikal, chaos",
-	"rappy, pulseman, billyh, gum, orta, gutbuster, maria",
+	"ray, espio, charmy, redz, heavy, bomb, flicky, bark, bean, honey, "
+		"trip, vector, modernamy",
+	"shadow, blaze, silver, battlekukku, caterkiller, cluckoid, rouge, cream, chao, big, "
+		"gamma, omega, heavyking, armoredtrip",
+	"arle, ecco, aiai, jackfrost, headdy, zipp, tailsdoll, metalknuckles, vectorman, sakura, nights, "
+		"ulala, beat, vyse, akira, joemusashi, miku",
+	"chuchu, jet, whisper, surge, tikal, chaos, "
+		"lilac, reimu, marisa, selena",
+	"rappy, pulseman, billyh, gum, orta, gutbuster, maria, "
+		"kiryu, solbadguy, ragna, doom",
 	NULL,
 };
 

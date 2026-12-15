@@ -939,7 +939,7 @@ static const char *const arcade_poolskins[NUMARCADESTATES] = {
 	"arle, ecco, aiai, jackfrost, headdy, zipp, tailsdoll, metalknuckles, vectorman, sakura, nights, "
 		"ulala, beat, vyse, akira, joemusashi, miku",
 	"chuchu, jet, whisper, surge, tikal, chaos, "
-		"lilac, reimu, marisa, selena",
+		"lilac, reimu, penguinator, selena",
 	"rappy, pulseman, billyh, gum, orta, gutbuster, maria, "
 		"kiryu, solbadguy, ragna, doom",
 	NULL,

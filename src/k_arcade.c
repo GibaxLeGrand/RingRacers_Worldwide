@@ -944,9 +944,9 @@ void K_ArcadeSkinsLoaded(void)
 // les states"). Without the pack they are
 // not loaded and nothing draws them. With it, a State holds more prizes
 // than levels: what a State does not draw goes to State 6's draws ("the
-// rest"), then to level 83. Gibax moved four of them in his States sheet
+// rest"), then to level 83. Gibax moved five of them in his States sheet
 // (2026-12-15): Penguinator to State 1, Modern Amy to 2, Armored Trip to 3,
-// Kiryu to 4.
+// Kiryu to 4, and Lilac to State 6 (in no list: State 6 draws her).
 static const char *const arcade_poolskins[NUMARCADESTATES] = {
 	"ray, espio, charmy, redz, heavy, bomb, flicky, bark, bean, honey, "
 		"trip, vector, penguinator",
@@ -955,7 +955,7 @@ static const char *const arcade_poolskins[NUMARCADESTATES] = {
 	"arle, ecco, aiai, jackfrost, headdy, zipp, tailsdoll, metalknuckles, vectorman, sakura, nights, "
 		"ulala, beat, vyse, akira, joemusashi, miku, armoredtrip",
 	"chuchu, jet, whisper, surge, tikal, chaos, "
-		"lilac, reimu, selena, kiryu",
+		"reimu, selena, kiryu",
 	"rappy, pulseman, billyh, gum, orta, gutbuster, maria, "
 		"solbadguy, ragna, doom",
 	NULL,

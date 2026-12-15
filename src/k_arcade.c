@@ -213,6 +213,7 @@ static const char *const arcade_ownednames[NUMOWNED] = {
 };
 
 #define ARCADE_MAXMODES 3
+#define ARCADE_ALLCHAOS 0x7F // the 7 Chaos Emeralds' bits
 
 static struct
 {
@@ -235,6 +236,7 @@ static struct
 	UINT32 xp;
 	UINT8 credits;
 	UINT8 coins;
+	UINT8 emeralds; // the Chaos Emeralds its Grand Prix won, a bit each (1 to 7)
 	char owned[NUMOWNED][ARCADE_OWNEDLEN]; // lowercase, separated by commas
 
 	arcadephase_t phase;
@@ -680,6 +682,8 @@ static void K_ArcadeApplyDat(const char *k, char *value)
 		arcade.credits = (UINT8)((n > ARCADE_MAXCREDITS) ? ARCADE_MAXCREDITS : n);
 	else if (!strcmp(k, "coins"))
 		arcade.coins = (UINT8)((n > 9) ? 9 : n);
+	else if (!strcmp(k, "emeralds"))
+		arcade.emeralds = (UINT8)(n & ARCADE_ALLCHAOS);
 	else for (i = 0; i < NUMOWNED; i++)
 	{
 		if (!strcmp(k, arcade_ownednames[i]))
@@ -815,8 +819,11 @@ static void K_ArcadeSaveDat(void)
 		"# Ring Racers Worldwide -- the arcade machine's save, written by the game.\n"
 		"xp = %u\n"
 		"credits = %u\n"
-		"coins = %u\n",
-		(unsigned)arcade.xp, (unsigned)arcade.credits, (unsigned)arcade.coins);
+		"coins = %u\n"
+		"# The Chaos Emeralds won, a bit each: 1 for the first, 2, 4... 127 for the 7.\n"
+		"emeralds = %u\n",
+		(unsigned)arcade.xp, (unsigned)arcade.credits, (unsigned)arcade.coins,
+		(unsigned)arcade.emeralds);
 
 	for (i = 0; i < NUMOWNED; i++)
 		fprintf(f, "%s = %s\n", arcade_ownednames[i], arcade.owned[i]);
@@ -910,10 +917,17 @@ static void K_ArcadeApplyUnlocks(void)
 // was owned, until a level or a new follower applied them again (Gibax,
 // 2026-12-13: "ca met pas les persos debloques au 1er lancement"). They are
 // applied again once the characters are loaded.
+static void K_ArcadeSuperSonic(boolean reveal);
+
 void K_ArcadeSkinsLoaded(void)
 {
 	if (arcade.active)
+	{
 		K_ArcadeApplyUnlocks();
+		// A machine already in State 6, or with the 7 Chaos Emeralds,
+		// before the pack came: Super Sonic now.
+		K_ArcadeSuperSonic(true);
+	}
 }
 
 //
@@ -927,7 +941,7 @@ void K_ArcadeSkinsLoaded(void)
 //
 // After the game's own, each State's list ends with characters of the
 // RingRacersExtend pack (Gibax, 2026-12-14: "tu les places ou tu veux dans
-// les states"); Super Sonic is left to State 6. Without the pack they are
+// les states"). Without the pack they are
 // not loaded and nothing draws them. With it, a State holds more prizes
 // than levels: what a State does not draw goes to State 6's draws ("the
 // rest"), then to level 83.
@@ -955,6 +969,14 @@ static const char *const arcade_poolcups[NUMARCADESTATES] = {
 };
 
 #define ARCADE_KIND(list) (1u << (list))
+
+// Super Sonic, the pack's (Gibax, 2026-12-15: "comme hidden palace : ok
+// Super Sonic s'unlock à la state 6, ou si la borne réccupère toutes les
+// éméraudes du chaos"): never a level's draw; the machine keeps him once
+// it reaches State 6, or once its Grand Prix have won the 7 Chaos
+// Emeralds (K_ArcadeSuperSonic).
+#define ARCADE_SUPERSONIC "supersonic"
+#define ARCADE_SUPERSTATE 6
 
 // The race's XP (spec, 5.2).
 #define ARCADE_XP_FINISH 10
@@ -1073,6 +1095,10 @@ static UINT16 K_ArcadeGather(UINT32 kinds, UINT8 state, boolean owned)
 		if (!owned && K_ArcadeOwns(list, name))
 			continue;
 
+		// Super Sonic is no State's draw: K_ArcadeSuperSonic gives him.
+		if (state >= 1 && list == OWN_SKINS && !stricmp(name, ARCADE_SUPERSONIC))
+			continue;
+
 		if (state >= 1 && state <= NUMARCADESTATES)
 		{
 			if (list == OWN_SKINS)
@@ -1148,6 +1174,7 @@ typedef enum
 	REVEAL_FOLLOWER, // a race's follower, new or again
 	REVEAL_LEVEL,    // a level's character or cup, and color
 	REVEAL_PLACE,    // a map kept for good (Hidden Palace)
+	REVEAL_SECRET,   // a character kept for good (Super Sonic)
 } arcaderevealkind_t;
 
 typedef struct
@@ -1159,6 +1186,7 @@ typedef struct
 	INT16 prize;   // the follower's, character's or cup's, map's unlockable; -1 for none
 	INT16 color;   // REVEAL_LEVEL: the color's unlockable; -1 for none
 	UINT32 xp;     // REVEAL_PLACE: its XP
+	boolean emeralds; // REVEAL_SECRET: won by the 7 Chaos Emeralds, else by State 6
 } arcadereveal_t;
 
 #define ARCADE_MAXREVEALS 16
@@ -1188,6 +1216,47 @@ static void K_ArcadeRevealAdd(const arcadereveal_t *r)
 	arcade_reveals[arcade_numreveals++] = *r;
 }
 
+// Super Sonic, once the machine is in State 6 or holds the 7 Chaos
+// Emeralds, and does not own him yet: kept for good, shown with reveal.
+// Nothing without the pack (no such character loaded).
+static void K_ArcadeSuperSonic(boolean reveal)
+{
+	UINT8 level, state;
+	UINT32 into, cost;
+	boolean emeralds;
+	UINT16 u;
+
+	K_ArcadeLevelForXP(arcade.xp, &level, &state, &into, &cost);
+	emeralds = ((arcade.emeralds & ARCADE_ALLCHAOS) == ARCADE_ALLCHAOS);
+
+	if ((state < ARCADE_SUPERSTATE && !emeralds) || K_ArcadeOwns(OWN_SKINS, ARCADE_SUPERSONIC))
+		return;
+
+	for (u = 0; u < MAXUNLOCKABLES; u++)
+	{
+		const char *name = NULL;
+		if (K_ArcadeListOf(&unlockables[u], &name) == OWN_SKINS
+			&& name != NULL && !stricmp(name, ARCADE_SUPERSONIC))
+			break;
+	}
+
+	if (u == MAXUNLOCKABLES || !K_ArcadeGrant(u, NULL, 0))
+		return;
+
+	K_ArcadeApplyUnlocks();
+	K_ArcadeSaveDat();
+	CONS_Printf("arcade: Super Sonic kept for good (%s)\n",
+		emeralds ? "the 7 Chaos Emeralds" : "State 6");
+
+	if (reveal)
+	{
+		arcadereveal_t r = {REVEAL_SECRET, 0, 0, false, -1, -1, 0, false};
+		r.prize = (INT16)u;
+		r.emeralds = emeralds;
+		K_ArcadeRevealAdd(&r);
+	}
+}
+
 // Each level reached (spec, 5.1): one character or cup from the State's
 // pool -- from the next States' if it is empty, in their order -- and one
 // color. Level 83 gives all that is left, the secret maps with it.
@@ -1206,7 +1275,7 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 				| ARCADE_KIND(OWN_COLORS) | ARCADE_KIND(OWN_MAPS), 0, false);
 			UINT16 i;
 
-			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, true, -1, -1, 0};
+			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, true, -1, -1, 0, false};
 
 			for (i = 0; i < n; i++)
 				K_ArcadeGrant(arcade_candidates[i], NULL, 0);
@@ -1218,7 +1287,7 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 		}
 
 		{
-			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, false, -1, -1, 0};
+			arcadereveal_t r = {REVEAL_LEVEL, 0, 0, false, -1, -1, 0, false};
 			UINT8 s = K_ArcadeStateOfLevel(lvl);
 			UINT16 n = 0;
 
@@ -1236,6 +1305,7 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 
 	snprintf(arcade.news, sizeof arcade.news, "LVL %u!  %s", (unsigned)to, news);
 	CONS_Printf("arcade: level %u reached (from %u): %s\n", (unsigned)to, (unsigned)from, news);
+	K_ArcadeSuperSonic(true);
 	S_StartSound(NULL, sfx_kc42);
 
 	K_ArcadeApplyUnlocks();
@@ -1376,7 +1446,7 @@ void K_ArcadeRoundEnd(void)
 
 			K_ArcadeListOf(&unlockables[u], &name);
 
-			arcadereveal_t r = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0};
+			arcadereveal_t r = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0, false};
 
 			r.prize = (INT16)u;
 
@@ -1407,7 +1477,7 @@ void K_ArcadeRoundEnd(void)
 	K_ArcadeAddXP(xp);
 }
 
-void K_ArcadeGrandPrixEnd(void)
+void K_ArcadeGrandPrixEnd(UINT8 emerald)
 {
 	UINT32 xp = 0;
 
@@ -1429,7 +1499,23 @@ void K_ArcadeGrandPrixEnd(void)
 
 	CONS_Printf("arcade: +%u XP for the Grand Prix (place %u%s)\n", (unsigned)xp,
 		(unsigned)grandprixinfo.rank.position, grandprixinfo.rank.specialWon ? ", the emerald" : "");
+
+	// A Chaos Emerald the machine did not have: kept, for Super Sonic.
+	if (grandprixinfo.rank.specialWon && emerald >= 1 && emerald <= 7
+		&& !(arcade.emeralds & (1u << (emerald - 1))))
+	{
+		UINT8 i, have = 0;
+
+		arcade.emeralds |= (UINT8)(1u << (emerald - 1));
+		for (i = 0; i < 7; i++)
+			have += (arcade.emeralds >> i) & 1;
+		CONS_Printf("arcade: Chaos Emerald %u won, the machine has %u of 7\n",
+			(unsigned)emerald, (unsigned)have);
+		K_ArcadeSaveDat();
+	}
+
 	K_ArcadeAddXP(xp);
+	K_ArcadeSuperSonic(true);
 }
 
 // +100 XP an hour the machine is on (spec, 5.2), counted on the real clock.
@@ -1541,7 +1627,7 @@ static void K_ArcadeHiddenPalace(const player_t *player)
 	K_ArcadeApplyUnlocks();
 	CONS_Printf("arcade: Hidden Palace found, kept for good: +%u XP\n", (unsigned)ARCADE_XP_HIDDENPALACE);
 	{
-		arcadereveal_t r = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE};
+		arcadereveal_t r = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE, false};
 		r.prize = (INT16)u;
 		K_ArcadeRevealAdd(&r);
 	}
@@ -1911,6 +1997,7 @@ static void K_ArcadeRevealTest_f(void)
 	const INT16 cup = K_ArcadeFirstUnlockable(OWN_CUPS, NULL);
 	const INT16 col = K_ArcadeFirstUnlockable(OWN_COLORS, NULL);
 	const INT16 map = K_ArcadeFirstUnlockable(OWN_MAPS, ARCADE_HIDDENPALACE);
+	const INT16 supersonic = K_ArcadeFirstUnlockable(OWN_SKINS, ARCADE_SUPERSONIC);
 	const UINT8 before = arcade_numreveals;
 	arcadereveal_t r;
 
@@ -1926,7 +2013,7 @@ static void K_ArcadeRevealTest_f(void)
 
 	if (fol >= 0)
 	{
-		arcadereveal_t f = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0};
+		arcadereveal_t f = {REVEAL_FOLLOWER, 0, 0, false, -1, -1, 0, false};
 		f.prize = fol;
 		K_ArcadeRevealAdd(&f);
 		f.tenths = 13;
@@ -1951,9 +2038,23 @@ static void K_ArcadeRevealTest_f(void)
 
 	if (map >= 0)
 	{
-		arcadereveal_t m = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE};
+		arcadereveal_t m = {REVEAL_PLACE, 0, 0, false, -1, -1, ARCADE_XP_HIDDENPALACE, false};
 		m.prize = map;
 		K_ArcadeRevealAdd(&m);
+	}
+
+	// Super Sonic's, both ways, with the pack (without it the first
+	// character would stand in for him).
+	if (supersonic >= 0 && unlockables[supersonic].type == SECRET_SKIN
+		&& M_UnlockableSkinNum(&unlockables[supersonic]) >= 0
+		&& M_UnlockableSkinNum(&unlockables[supersonic]) < numskins
+		&& !stricmp(skins[M_UnlockableSkinNum(&unlockables[supersonic])]->name, ARCADE_SUPERSONIC))
+	{
+		arcadereveal_t s = {REVEAL_SECRET, 0, 0, false, -1, -1, 0, false};
+		s.prize = supersonic;
+		K_ArcadeRevealAdd(&s);
+		s.emeralds = true;
+		K_ArcadeRevealAdd(&s);
 	}
 
 	r.level = ARCADE_MAXLEVEL;
@@ -4793,6 +4894,18 @@ static void K_ArcadeDrawPrize(const arcadereveal_t *r, INT32 x, INT32 y, tic_t e
 			break;
 		}
 
+		case REVEAL_SECRET:
+		{
+			const INT32 s = M_UnlockableSkinNum(&unlockables[r->prize]);
+			UINT8 *colormap = NULL;
+
+			if (s >= 0 && s < numskins)
+				colormap = R_GetTranslationColormap(s, skins[s]->prefcolor, GTC_MENUCACHE);
+
+			K_ArcadeDrawSkin(x, y + 32, FixedMul(3*FRACUNIT/2, grow), s, e / 4, 0, colormap);
+			break;
+		}
+
 		case REVEAL_PLACE:
 		{
 			// The map's picture, as the menus draw it (320 by 200).
@@ -4852,6 +4965,12 @@ static void K_ArcadeDrawRevealTexts(const arcadereveal_t *r, INT32 y)
 			line2 = va("+%u XP  -  KEPT FOR GOOD", (unsigned)r->xp);
 			break;
 		}
+
+		case REVEAL_SECRET:
+			K_ArcadeUpper(name, sizeof name, K_ArcadeShownName(&unlockables[r->prize]));
+			line2 = r->emeralds ? "THE 7 CHAOS EMERALDS  -  KEPT FOR GOOD"
+				: "STATE 6 REACHED  -  KEPT FOR GOOD";
+			break;
 	}
 
 	if (name[0] != '\0')

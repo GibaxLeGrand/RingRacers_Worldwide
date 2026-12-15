@@ -141,8 +141,9 @@ void K_ArcadeLevelForXP(UINT32 xp, UINT8 *level, UINT8 *state, UINT32 *into, UIN
 void K_ArcadeRoundEnd(void);
 
 /** K_FinishCeremony: a Grand Prix of the session is over, its podium's
-    place and its emerald earn their XP. */
-void K_ArcadeGrandPrixEnd(void);
+    place and its emerald earn their XP; emerald is the Chaos or Super
+    Emerald its Sealed Star won (1 to 14), 0 for none. */
+void K_ArcadeGrandPrixEnd(UINT8 emerald);
 
 /** K_KartPlayerAfterThink: the arcade's race timer (spec, 3), 99 for each
     person racing, one of its seconds every 1.2 real seconds, 99 again at

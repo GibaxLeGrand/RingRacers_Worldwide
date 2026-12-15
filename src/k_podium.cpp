@@ -1318,10 +1318,11 @@ void K_FinishCeremony(void)
 	}
 
 	// WORLDWIDE: the arcade mode's XP for the Grand Prix, once (ACS can call
-	// this too).
+	// this too), and the emerald its Sealed Star won: K_ResetCeremony set
+	// emeraldnum, the cup's or the sealed swaps' one.
 	if (g_podiumData.ranking == false)
 	{
-		K_ArcadeGrandPrixEnd();
+		K_ArcadeGrandPrixEnd(g_podiumData.rank.specialWon ? g_podiumData.emeraldnum : 0);
 	}
 
 	g_podiumData.ranking = true;

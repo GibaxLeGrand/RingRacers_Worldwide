@@ -60,7 +60,7 @@ extern consvar_t cv_arcadecheckpoint;
 #define ARCADE_MAXKEYS 8
 #define ARCADE_MAXCODE 32
 #define ARCADE_MAXCREDITS 99
-#define ARCADE_MAXLEVEL 83
+#define ARCADE_MAXLEVEL 83 // the spec's last level; K_ArcadeMaxLevel has the machine's
 #define ARCADE_OWNEDLEN 4096
 #define ARCADE_XP_COIN 50 // a coin or credit (spec, 5.2)
 
@@ -301,7 +301,8 @@ static struct
 } arcade;
 
 // The machine's levels: each State's last level and what a level in it costs
-// (Arcade Edition spec, 5.3). Level 0 is State 0; 91 500 XP reach level 83.
+// (Arcade Edition spec, 5.3). Level 0 is State 0; 91 500 XP reach level 83
+// (arcade_last below: more levels with addons).
 static const struct
 {
 	UINT8 last;
@@ -317,13 +318,33 @@ static const struct
 
 #define NUMARCADESTATES (sizeof arcade_states / sizeof *arcade_states)
 
+// The levels the machine uses: the spec's, unless a State has more prizes
+// than the spec gives it levels, as with the RingRacersExtend pack's
+// characters and cups (Gibax, 2026-12-15: "augmenter le cap des lv en
+// fonction des persos a debloquer"): that State then has a level for each
+// of its prizes, and the States after it start later. Each State's last
+// level, 0 until K_ArcadeComputeLevels counted the prizes.
+static UINT8 arcade_last[NUMARCADESTATES];
+
+#define ARCADE_LEVELCAP 250 // a level is a UINT8
+
+static UINT8 K_ArcadeLast(size_t state)
+{
+	return arcade_last[state] ? arcade_last[state] : arcade_states[state].last;
+}
+
+static UINT8 K_ArcadeMaxLevel(void)
+{
+	return K_ArcadeLast(NUMARCADESTATES - 1);
+}
+
 static UINT32 K_ArcadeLevelCost(UINT8 level)
 {
 	size_t i;
 
 	for (i = 0; i < NUMARCADESTATES; i++)
 	{
-		if (level <= arcade_states[i].last)
+		if (level <= K_ArcadeLast(i))
 			return arcade_states[i].cost;
 	}
 
@@ -339,7 +360,7 @@ static UINT8 K_ArcadeStateOfLevel(UINT8 level)
 
 	for (i = 0; i < NUMARCADESTATES; i++)
 	{
-		if (level <= arcade_states[i].last)
+		if (level <= K_ArcadeLast(i))
 			return (UINT8)(i + 1);
 	}
 
@@ -348,10 +369,11 @@ static UINT8 K_ArcadeStateOfLevel(UINT8 level)
 
 void K_ArcadeLevelForXP(UINT32 xp, UINT8 *level, UINT8 *state, UINT32 *into, UINT32 *cost)
 {
+	const UINT8 maxlevel = K_ArcadeMaxLevel();
 	UINT8 lvl = 0;
 	UINT32 left = xp;
 
-	while (lvl < ARCADE_MAXLEVEL)
+	while (lvl < maxlevel)
 	{
 		const UINT32 next = K_ArcadeLevelCost(lvl + 1);
 
@@ -364,8 +386,8 @@ void K_ArcadeLevelForXP(UINT32 xp, UINT8 *level, UINT8 *state, UINT32 *into, UIN
 
 	*level = lvl;
 	*state = K_ArcadeStateOfLevel(lvl);
-	*into = (lvl < ARCADE_MAXLEVEL) ? left : 0;
-	*cost = (lvl < ARCADE_MAXLEVEL) ? K_ArcadeLevelCost(lvl + 1) : 0;
+	*into = (lvl < maxlevel) ? left : 0;
+	*cost = (lvl < maxlevel) ? K_ArcadeLevelCost(lvl + 1) : 0;
 }
 
 //
@@ -918,9 +940,13 @@ static void K_ArcadeApplyUnlocks(void)
 // 2026-12-13: "ca met pas les persos debloques au 1er lancement"). They are
 // applied again once the characters are loaded.
 static void K_ArcadeSuperSonic(boolean reveal);
+static void K_ArcadeComputeLevels(void);
 
 void K_ArcadeSkinsLoaded(void)
 {
+	// The prizes are all known now, the addons' with them.
+	K_ArcadeComputeLevels();
+
 	if (arcade.active)
 	{
 		K_ArcadeApplyUnlocks();
@@ -944,7 +970,7 @@ void K_ArcadeSkinsLoaded(void)
 // les states"). Without the pack they are
 // not loaded and nothing draws them. With it, a State holds more prizes
 // than levels: what a State does not draw goes to State 6's draws ("the
-// rest"), then to level 83. Gibax moved five of them in his States sheet
+// rest"), then to the last level. Gibax moved five of them in his States sheet
 // (2026-12-15): Penguinator to State 1, Modern Amy to 2, Armored Trip to 3,
 // Kiryu to 4, and Lilac to State 6 (in no list: State 6 draws her).
 static const char *const arcade_poolskins[NUMARCADESTATES] = {
@@ -1118,6 +1144,73 @@ static UINT16 K_ArcadeGather(UINT32 kinds, UINT8 state, boolean owned)
 	return n;
 }
 
+// Each State's prizes against its levels (arcade_last): the characters and
+// cups to win, State 0's and Super Sonic left out, each once; State 6's are
+// those in no State's list. A State with more of them than the spec's levels
+// gets a level for each; without addons, the spec's 83 levels stand. Said
+// in the log (I_OutputMsg), so that a test can see them.
+static void K_ArcadeComputeLevels(void)
+{
+	UINT16 prizes[NUMARCADESTATES];
+	UINT16 i, j;
+	UINT32 last = 0;
+	size_t s;
+
+	memset(prizes, 0, sizeof prizes);
+
+	for (i = 0; i < MAXUNLOCKABLES; i++)
+	{
+		const char *name = NULL;
+		const arcadeowned_t list = K_ArcadeListOf(&unlockables[i], &name);
+
+		if ((list != OWN_SKINS && list != OWN_CUPS) || name == NULL)
+			continue;
+
+		if (K_ArcadeInList(K_ArcadeBaseList(list), name)
+			|| (list == OWN_SKINS && !stricmp(name, ARCADE_SUPERSONIC)))
+			continue;
+
+		// The same prize twice in the unlockables counts once.
+		for (j = 0; j < i; j++)
+		{
+			const char *other = NULL;
+			if (unlockables[j].type == unlockables[i].type
+				&& K_ArcadeListOf(&unlockables[j], &other) == list
+				&& other != NULL && !stricmp(other, name))
+				break;
+		}
+		if (j < i)
+			continue;
+
+		for (s = 0; s < NUMARCADESTATES - 1; s++)
+		{
+			const char *pool = (list == OWN_SKINS) ? arcade_poolskins[s] : arcade_poolcups[s];
+			if (K_ArcadeInList(pool, name))
+				break;
+		}
+
+		prizes[s]++; // s == NUMARCADESTATES - 1: State 6, "the rest"
+	}
+
+	for (s = 0; s < NUMARCADESTATES; s++)
+	{
+		const UINT32 speclevels = arcade_states[s].last - (s ? arcade_states[s - 1].last : 0);
+
+		last += (prizes[s] > speclevels) ? prizes[s] : speclevels;
+		if (last > ARCADE_LEVELCAP)
+			last = ARCADE_LEVELCAP;
+		arcade_last[s] = (UINT8)last;
+	}
+
+	I_OutputMsg("arcade: %u levels, the States end at %u, %u, %u, %u, %u and %u"
+		" (prizes %u, %u, %u, %u, %u, %u)\n",
+		(unsigned)K_ArcadeMaxLevel(),
+		(unsigned)arcade_last[0], (unsigned)arcade_last[1], (unsigned)arcade_last[2],
+		(unsigned)arcade_last[3], (unsigned)arcade_last[4], (unsigned)arcade_last[5],
+		(unsigned)prizes[0], (unsigned)prizes[1], (unsigned)prizes[2],
+		(unsigned)prizes[3], (unsigned)prizes[4], (unsigned)prizes[5]);
+}
+
 // Adds a prize to the machine's lists, and its name to the news; whether
 // it was added.
 static boolean K_ArcadeGrant(UINT16 u, char *news, size_t newssize)
@@ -1261,7 +1354,8 @@ static void K_ArcadeSuperSonic(boolean reveal)
 
 // Each level reached (spec, 5.1): one character or cup from the State's
 // pool -- from the next States' if it is empty, in their order -- and one
-// color. Level 83 gives all that is left, the secret maps with it.
+// color. The last level (83, more with addons: K_ArcadeComputeLevels) gives
+// all that is left, the secret maps with it.
 static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 {
 	char news[sizeof arcade.news];
@@ -1271,7 +1365,7 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 
 	for (lvl = from + 1; lvl <= to; lvl++)
 	{
-		if (lvl >= ARCADE_MAXLEVEL)
+		if (lvl >= K_ArcadeMaxLevel())
 		{
 			const UINT16 n = K_ArcadeGather(ARCADE_KIND(OWN_SKINS) | ARCADE_KIND(OWN_CUPS)
 				| ARCADE_KIND(OWN_COLORS) | ARCADE_KIND(OWN_MAPS), 0, false);
@@ -1283,7 +1377,7 @@ static void K_ArcadeLevelUp(UINT8 from, UINT8 to)
 				K_ArcadeGrant(arcade_candidates[i], NULL, 0);
 			strlcpy(news, "EVERYTHING", sizeof news);
 
-			r.level = ARCADE_MAXLEVEL;
+			r.level = K_ArcadeMaxLevel();
 			K_ArcadeRevealAdd(&r);
 			break;
 		}
@@ -1593,7 +1687,7 @@ static void K_ArcadeTimerLog(size_t n, const player_t *player, const char *what)
 // Hidden Palace (Gibax, 2026-12-14: "tu garde l'unlock si tu vas UNE fois, et
 // tu offres un bonus de 1000 XP"). The game unlocks it -- its unlockable 761,
 // LEAP OF FAITH -- for a Grand Prix that finds it and finishes it; the
-// arcade owns maps from its own list, which only level 83 fills. A player of
+// arcade owns maps from its own list, which only the last level fills. A player of
 // this cabinet who starts a race there keeps it: the map joins the machine's
 // list, and the machine's XP gets 1000, the one time.
 #define ARCADE_HIDDENPALACE "RR_HIDDENPALACE"
@@ -2059,7 +2153,7 @@ static void K_ArcadeRevealTest_f(void)
 		K_ArcadeRevealAdd(&s);
 	}
 
-	r.level = ARCADE_MAXLEVEL;
+	r.level = K_ArcadeMaxLevel();
 	r.all = true;
 	r.color = -1;
 	K_ArcadeRevealAdd(&r);
